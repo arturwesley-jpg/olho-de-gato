@@ -11,7 +11,10 @@ const UA = 'OlhoDeGato/1.0';
 const NINJA = 'https://poe.ninja/poe2/api';
 const TRADE = 'https://www.pathofexile.com/api/trade2';
 const TRADE_PT = 'https://br.pathofexile.com/api/trade2'; // a mesma lista de mods, em português
-const SITE = 'https://www.pathofexile.com/trade2/search/poe2';
+const SITE = 'https://pathofexile2.com/trade/search/poe2'; // a página que abre no navegador (no endereço antigo a busca ao vivo parou)
+// o código da busca leva o filtro inteiro dentro dele: ~130 letras num filtro vazio, ~1000 com 40 mods
+const ID_BUSCA = /^[A-Za-z0-9+/=_.~-]{4,1900}$/;
+const URL_MAX = 2048; // o Windows não abre endereço com mais de ~2080 letras
 
 // categorias do poe.ninja (aba "exchange"): [tipo da API, nome na tela]
 const TROCA = [
@@ -504,7 +507,7 @@ function criar(opcoes = {}) {
     const ids = (res.result || []).slice(0, 10);
     let precos = [];
     if (ids.length) {
-      const f = await trade(`${TRADE}/fetch/${ids.join(',')}?query=${res.id}&realm=poe2`, { method: 'GET' }, 'anuncios');
+      const f = await trade(`${TRADE}/fetch/${ids.join(',')}?query=${encodeURIComponent(res.id)}&realm=poe2`, { method: 'GET' }, 'anuncios');
       precos = (f.result || []).filter(Boolean).map((x) => {
         const p = x.listing && x.listing.price;
         if (!p) return null;
@@ -518,7 +521,7 @@ function criar(opcoes = {}) {
     const est = comDiv.length ? comDiv[comDiv.length >= 3 ? 1 : 0] : null;
     return {
       fonte: 'trade', total: res.total || 0, precos, estimativa: est, estimativaTxt: est != null ? txt(est) : null,
-      url: `${SITE}/${L}/${res.id}`, id: res.id, base: prep.base || prep.item.base, ref: prep.ref,
+      id: res.id, base: prep.base || prep.item.base, ref: prep.ref,
       // os filtros como foram usados, pro painel mostrar e deixar ajustar
       filtros: prep.filtros.map((f, i) => ({ tipo: f.tipo, texto: f.texto, v: f.v, min: estados[i] ? estados[i].min : null, ativo: !!(estados[i] && estados[i].ativo) })),
     };
@@ -753,7 +756,12 @@ function criar(opcoes = {}) {
     exPorDiv: () => taxas.exalted, // quantos ex vale 1 divine (poe.ninja)
     categorias: () => TROCA.map(([id, rotulo]) => ({ id, rotulo })),
     liga: () => liga, ligaFixa: () => ligaFixa, acharLiga, ligas, trocarLiga, carregarTroca,
-    urlBusca: (id) => `${SITE}/${encodeURIComponent(liga || 'Standard')}/${id}`,
+    // o endereço da busca pra abrir no navegador; null = código que não dá pra abrir
+    urlBusca: (id) => {
+      if (!ID_BUSCA.test(String(id || ''))) return null;
+      const u = `${SITE}/${encodeURIComponent(liga || 'Standard')}/${encodeURIComponent(id)}`;
+      return u.length <= URL_MAX ? u : null;
+    },
     // como está o limite do trade: o que o site disse por último, quantas buscas na fila e até quando espera
     estadoTrade: () => ({ regras: regrasTrade, naFila, esperaAte: { ...bloqueadoAte } }),
     _interno: { trade, emFila }, // só pro teste (teste\limite-teste.js)

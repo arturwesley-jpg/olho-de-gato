@@ -9,7 +9,7 @@ As molduras do painel, os ícones, os nomes e os textos do jogo pertencem à Gri
 ## Preços
 
 - [poe.ninja](https://poe.ninja): moedas, runas e itens únicos.
-- [Site de trade oficial](https://www.pathofexile.com/trade2): itens raros, mágicos e bases.
+- [Site de trade oficial](https://pathofexile2.com/trade): itens raros, mágicos e bases.
 
 ## Nomes dos itens em português
 

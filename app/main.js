@@ -283,7 +283,17 @@ function iniciar() {
   let ocr = null, ocrPronto = false, ocrOcupado = false, ocrFalhas = 0, ocrDesde = 0, filaOcr = [], semLeitor = false;
   const SEM_LEITOR = 'O Windows deste PC está sem o leitor de texto. Em Configurações › Hora e idioma › Idioma e região, adicione o idioma English (United States).';
   let avisouLeitor = false;
-  function avisar(msg) { if (win && !win.isDestroyed()) win.webContents.send('aviso', msg); }
+  function avisar(msg, ms) { if (win && !win.isDestroyed()) win.webContents.send('aviso', msg, ms); }
+  // abre a busca no navegador (o site de trade oficial), pra você ajustar o filtro e comprar. Sempre avisa na tela:
+  // o navegador pode ficar atrás do jogo, e clique que falha calado parece defeito
+  async function abrirTrade(id) {
+    const url = preco.urlBusca(id);
+    if (!url) { avisar('Não deu pra abrir essa busca no trade: desligue alguns mods e busque de novo.', 8000); return; }
+    try {
+      await shell.openExternal(url);
+      avisar('Busca aberta no navegador. Se não apareceu, ela está atrás do jogo: Alt+Tab.', 5000);
+    } catch { avisar('O Windows não conseguiu abrir o navegador.', 8000); }
+  }
   function ocrLigado() { return cfg.ocr !== false && !MODO_PRINT && process.platform === 'win32'; }
   function ocrIniciar(forcar) {
     if (ocr || (!ocrLigado() && !forcar) || ocrFalhas > 5 || MODO_PRINT) return;
@@ -1184,10 +1194,7 @@ function iniciar() {
       else if (b === 'aba:atos' || b === 'aba:precos') trocarAba(b.slice(4));
       else if (b === 'ler-tela') lerTudo();
       else if (b === 'tela-parar') pararTudo();
-      else if (b.startsWith('trade:') && /^[A-Za-z0-9_-]{4,40}$/.test(b.slice(6)) && !MODO_PRINT) {
-        // abre a busca no navegador (o site de trade oficial), pra você ajustar o filtro e comprar
-        shell.openExternal(preco.urlBusca(b.slice(6)));
-      }
+      else if (b.startsWith('trade:') && !MODO_PRINT) abrirTrade(b.slice(6));
     });
     let progTeste = null;
     ipcMain.handle('progresso', (_e, perso) => (MODO_PRINT ? progTeste || {} : progresso[perso || 'padrao'] || {}));

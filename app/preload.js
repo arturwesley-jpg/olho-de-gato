@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('olho', {
   tabela: (cat) => ipcRenderer.invoke('tabela', cat),
   rebuscar: (ref, ajustes) => ipcRenderer.invoke('rebuscar', ref, ajustes),
   aoRotulos: (f) => ipcRenderer.on('rotulos', (_e, d) => f(d)),
-  aoAviso: (f) => ipcRenderer.on('aviso', (_e, d) => f(d)),
+  aoAviso: (f) => ipcRenderer.on('aviso', (_e, d, ms) => f(d, ms)),
   aoTelaAviso: (f) => ipcRenderer.on('tela-aviso', (_e, d) => f(d)),
   aoInventario: (f) => ipcRenderer.on('inventario', (_e, d) => f(d)),
   aoRebuscarEspera: (f) => ipcRenderer.on('rebuscar-espera', (_e, d) => f(d)),

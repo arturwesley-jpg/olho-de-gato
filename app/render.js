@@ -1165,7 +1165,7 @@ window.olho.aoInventario((d) => {
   invAtual = d;
   if (aba === 'precos') render(false);
 });
-window.olho.aoAviso((msg) => toast(`<b>Olho de Gato</b><br>${esc(msg)}`, 'dica', 14000));
+window.olho.aoAviso((msg, ms) => toast(`<b>Olho de Gato</b><br>${esc(msg)}`, 'dica', ms || 14000));
 // Ctrl+Shift+E com o painel fechado ou na aba Atos: se não achou a lista, avisa (senão parece que não fez nada)
 window.olho.aoTelaAviso((msg) => { if (!(aba === 'precos' && !modo.recolhido)) toast(`<b>Expedição</b><br>${esc(msg)}`, 'dica', 6000); });
 window.olho.inicio().then(async (s) => {
