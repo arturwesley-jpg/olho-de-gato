@@ -1,0 +1,28 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('olho', {
+  inicio: () => ipcRenderer.invoke('inicio'),
+  aoEstado: (f) => ipcRenderer.on('estado', (_e, d) => f(d)),
+  aoModo: (f) => ipcRenderer.on('modo', (_e, d) => f(d)),
+  aoNavegar: (f) => ipcRenderer.on('navegar', (_e, d) => f(d)),
+  aoOcr: (f) => ipcRenderer.on('ocr', (_e, d) => f(d)),
+  aoPreco: (f) => ipcRenderer.on('preco', (_e, d) => f(d)),
+  aoTela: (f) => ipcRenderer.on('tela', (_e, d) => f(d)),
+  tabela: (cat) => ipcRenderer.invoke('tabela', cat),
+  rebuscar: (ref, ajustes) => ipcRenderer.invoke('rebuscar', ref, ajustes),
+  aoRotulos: (f) => ipcRenderer.on('rotulos', (_e, d) => f(d)),
+  aoAviso: (f) => ipcRenderer.on('aviso', (_e, d) => f(d)),
+  aoTelaAviso: (f) => ipcRenderer.on('tela-aviso', (_e, d) => f(d)),
+  aoInventario: (f) => ipcRenderer.on('inventario', (_e, d) => f(d)),
+  aoRebuscarEspera: (f) => ipcRenderer.on('rebuscar-espera', (_e, d) => f(d)),
+  altura: (h) => ipcRenderer.send('altura', h),
+  caixa: (w, h) => ipcRenderer.send('caixa', { w, h }),
+  interativo: (v) => ipcRenderer.send('interativo', !!v),
+  // janela dos preços do inventário: mouse em cima do botão/caixinha da busca detalhada, e o Buscar dela
+  interativoInv: (v) => ipcRenderer.send('inv-interativo', !!v),
+  rebuscarCasa: (k, ajustes) => ipcRenderer.invoke('rebuscar-casa', k, ajustes),
+  arrastar: (v) => ipcRenderer.send('arrastar', !!v),
+  botao: (b) => ipcRenderer.send('botao', b),
+  progresso: (perso) => ipcRenderer.invoke('progresso', perso),
+  salvarProgresso: (perso, dados) => ipcRenderer.send('salvar-progresso', perso, dados),
+});

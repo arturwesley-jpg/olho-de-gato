@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; script-src 'self'">
+<title>Olho de gato</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <radialGradient id="iris" cx="50%" cy="50%" r="55%">
+      <stop offset="0" stop-color="#fff1b8"/>
+      <stop offset=".35" stop-color="#f0c060"/>
+      <stop offset=".75" stop-color="#d9824a"/>
+      <stop offset="1" stop-color="#7a2e0c"/>
+    </radialGradient>
+    <clipPath id="formato"><path d="M2 20 Q32 -6 62 20 Q32 46 2 20 Z"/></clipPath>
+    <symbol id="olho-desenho" viewBox="0 0 64 40">
+      <path d="M2 20 Q32 -6 62 20 Q32 46 2 20 Z" fill="#0c0804" stroke="#c8aa6e" stroke-width="2"/>
+      <g clip-path="url(#formato)">
+        <!-- o globo (íris, pupila e brilho) anda junto: com um aviso aberto ao lado, o olho OLHA pra ele (--olhar) -->
+        <g class="globo">
+          <circle cx="32" cy="20" r="15" fill="url(#iris)"/>
+          <ellipse class="pupila" cx="32" cy="20" rx="3.2" ry="13" fill="#050300"/>
+          <circle cx="37" cy="14" r="2.6" fill="#fff" opacity=".85"/>
+        </g>
+        <rect class="palpebra" x="0" y="-2" width="64" height="44" fill="#120d08"/>
+      </g>
+    </symbol>
+  </defs>
+</svg>
+<div id="raiz">
+  <!-- recolhido: só a bolinha do olho com a % do ato; clique abre, arraste move -->
+  <div id="bolha" class="bolha clic arrasta" title="Clique pra abrir · arraste pra mover">
+    <svg class="olho"><use href="#olho-desenho"/></svg>
+    <span id="bolha-pct" class="bolha-pct"></span>
+  </div>
+  <div id="painel" class="painel">
+    <div class="brilho"></div>
+    <header class="topo clic arrasta" id="topo" title="Arraste pra mover">
+      <svg class="olho" aria-hidden="true"><use href="#olho-desenho"/></svg>
+      <div class="marca">
+        <div class="nome-app">Olho de Gato</div>
+        <div class="sub-app" id="sub-app">Path of Exile 2 · campanha</div>
+      </div>
+      <div class="botoes">
+        <button class="bt clic" id="b-compacto" data-b="compacto" title="Modo compacto">
+          <svg viewBox="0 0 16 16"><path class="l1" d="M3 4h10M3 8h10M3 12h10"/><path class="l2" d="M3 6h10M3 10h10"/></svg>
+        </button>
+        <button class="bt clic" id="b-recolher" data-b="recolher" title="Recolher no olho">
+          <svg viewBox="0 0 16 16"><path d="M3 9h10"/></svg>
+        </button>
+      </div>
+    </header>
+    <!-- as duas funções: Atos (campanha) e Preços (price check) -->
+    <nav id="abas" class="abas">
+      <span class="aba clic" data-aba="atos">Atos</span>
+      <span class="aba clic" data-aba="precos">Preços</span>
+    </nav>
+    <div id="aviso-jogo" class="aviso-jogo escondido"></div>
+    <section id="cabeca-area" class="cabeca-area">
+      <div class="area-nome" id="area-nome">Abrindo…</div>
+      <div class="ato-tag" id="ato-tag"></div>
+    </section>
+    <div class="props" id="chips"></div>
+    <div id="progresso" class="progresso escondido"></div>
+    <div class="area-sub" id="area-sub"></div>
+    <div id="trilha" class="trilha"></div>
+    <div id="conteudo" class="conteudo"></div>
+    <footer id="rodape" class="rodape"></footer>
+  </div>
+  <div id="toasts" class="toasts"></div>
+</div>
+<script src="../dados/guia.js"></script>
+<script src="../dados/ato1.js"></script>
+<script src="../dados/ato2.js"></script>
+<script src="../dados/ato3.js"></script>
+<script src="../dados/ato4.js"></script>
+<script src="../dados/ato5.js"></script>
+<script src="../dados/ato6.js"></script>
+<script src="render.js"></script>
+</body>
+</html>

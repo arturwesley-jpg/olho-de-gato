@@ -1,0 +1,117 @@
+<p align="center">
+  <img src="imagens/capa.png" alt="Olho de Gato: guia dos Atos e preço dos itens em cima do Path of Exile 2, em português" width="900">
+</p>
+
+<p align="center">
+  Um olhinho que fica em cima do <b>Path of Exile 2</b>: mostra o que fazer em cada área dos Atos e quanto vale o seu item.<br>
+  Em português, de graça, sem cadastro e sem pedir senha.
+</p>
+
+<p align="center">
+  <a href="https://github.com/lbfpalmieri/olho-de-gato/releases/latest/download/Olho-de-Gato-Instalador.exe"><img src="imagens/baixar-instalador.png" alt="Baixar o instalador" width="380"></a>
+  &nbsp;
+  <a href="https://github.com/lbfpalmieri/olho-de-gato/releases/latest/download/Olho-de-Gato-Portatil.exe"><img src="imagens/baixar-portatil.png" alt="Baixar a versão portátil" width="380"></a>
+</p>
+
+## Como instalar
+
+1. Clique em **Baixar o instalador**, aqui em cima.
+2. Abra o arquivo `Olho-de-Gato-Instalador.exe` que caiu na pasta Downloads.
+3. Se o Windows mostrar uma tela azul dizendo que protegeu o computador, clique em **Mais informações** e depois em **Executar assim mesmo**. [Por que isso aparece?](#o-windows-avisou-que-o-programa-é-desconhecido)
+4. Pronto: ele instala sozinho, cria o ícone na área de trabalho e abre.
+5. No jogo, deixe a tela em **Windowed Fullscreen** (Options › Graphics › Display Mode). Em tela cheia comum, nada consegue aparecer por cima do jogo.
+
+**Versão portátil:** é um arquivo só. Coloque numa pasta e abra com dois cliques, sem instalar nada. Ela guarda as suas marcações numa pasta ao lado do arquivo.
+
+## O que ele faz
+
+### Preço do item com Ctrl+C
+
+Passe o mouse em cima do item, no jogo, e aperte **Ctrl+C**. O preço aparece do lado do olho e em cima do item no inventário. O botãozinho ao lado do preço abre a busca detalhada: você escolhe quais mods contam e o quanto eles precisam ser parecidos com os seus.
+
+<p align="center">
+  <img src="imagens/aviso-preco.png" alt="Aviso de preço ao lado do olho" width="380">
+</p>
+<p align="center">
+  <img src="imagens/inventario.png" alt="Preços em cima dos itens do inventário e a busca detalhada" width="800">
+</p>
+
+### Preços na tela com Ctrl+Shift+E
+
+Na lista de recompensas da **Expedição**, aperte **Ctrl+Shift+E** e cada linha ganha o preço do lado. A que vale mais fica dourada. Com o inventário aberto, o mesmo atalho mostra o preço das moedas, runas e outros itens de pilha.
+
+<p align="center">
+  <img src="imagens/expedicao.png" alt="Preço ao lado de cada linha da Expedição" width="470">
+</p>
+
+### Guia dos Atos
+
+Ele percebe em que área você entrou e mostra as tarefas na ordem, o caminho, como o chefe ataca e as recompensas que são permanentes. Clique numa tarefa para marcar como feita.
+
+<p align="center">
+  <img src="imagens/atos.png" alt="Guia da área com tarefas, caminho e chefe" width="400">
+</p>
+
+## Atalhos
+
+| Atalho | O que faz |
+|---|---|
+| **Ctrl+C** em cima do item | Mostra o preço |
+| **Ctrl+Shift+E** | Preços na lista da Expedição ou no inventário aberto |
+| **Ctrl+Shift+O** | Esconde ou mostra |
+| **Ctrl+Shift+M** | Solta para mover e trava de novo |
+| **Ctrl+Shift+C** | Modo compacto |
+| **Ctrl+Shift+←** e **→** | Área anterior e próxima do guia |
+
+O resto fica no menu: botão direito no olho, perto do relógio do Windows. Lá você muda o tamanho, a liga e fecha o programa.
+
+## O que precisa
+
+- Windows 10 ou 11, de 64 bits.
+- Path of Exile 2 em **Windowed Fullscreen** ou em janela.
+- Jogo em **inglês** ou **português**. A leitura automática das missões na tela só funciona com o jogo em inglês; em português, marque as tarefas com um clique.
+- Internet, para buscar os preços.
+
+## É seguro?
+
+O código inteiro está nesta página, para quem quiser conferir.
+
+**Ele usa:** o arquivo de registro do jogo (`Client.txt`, para saber em que área você está), o texto do item que você copia com Ctrl+C e a imagem da tela do jogo, lida pelo próprio Windows, no seu computador.
+
+**Ele não faz:** não lê a memória do jogo, não aperta tecla nem clica por você, não pede login, senha ou cookie, e não manda nada sobre você para o autor. Pela internet, só conversa com o site oficial do Path of Exile, com o poe.ninja (preços) e com o GitHub (para avisar de versão nova).
+
+Os preços são uma estimativa pelo que está à venda. Antes de vender algo caro, confira no site de trade.
+
+## Dúvidas
+
+### O Windows avisou que o programa é desconhecido
+
+O Windows mostra esse aviso para programas novos que não têm uma assinatura digital, que é paga. O navegador também pode dizer que o arquivo não é baixado com frequência: escolha **Manter**. Baixe sempre por esta página. Para conferir se o seu arquivo é igual ao original, compare o código SHA-256 que está na [página da versão](https://github.com/lbfpalmieri/olho-de-gato/releases/latest).
+
+Em alguns computadores com Windows 11, o **Controle Inteligente de Aplicativos** bloqueia sem dar a opção de continuar. Nesse caso o Olho de Gato não abre, e eu não recomendo desligar a proteção só por causa dele.
+
+### Abri e não apareceu nada
+
+Ele se esconde quando o jogo está fechado e volta sozinho quando o jogo abre. Se o jogo já está aberto, confira se está em Windowed Fullscreen e aperte **Ctrl+Shift+O**.
+
+### Ele não percebe em que área eu estou
+
+Clique com o botão direito no olho perto do relógio, escolha **Escolher o Client.txt do jogo** e abra o arquivo que fica na pasta `logs`, dentro da pasta do jogo.
+
+### O preço demora ou não vem
+
+O site de trade limita quantas buscas cada pessoa pode fazer. O Olho de Gato espera a vez dele para você não ser bloqueado. Se nada parecido estiver à venda, abra a busca detalhada e desligue alguns mods.
+
+### Como desinstalar
+
+Configurações do Windows › Aplicativos › **Olho de Gato** › Desinstalar. As suas marcações ficam guardadas para o caso de você voltar; para apagar tudo, exclua também a pasta `%APPDATA%\Olho de Gato`. Na versão portátil, é só apagar o arquivo e a pasta que ele criou ao lado.
+
+### Achei um erro
+
+Conte em [Issues](https://github.com/lbfpalmieri/olho-de-gato/issues), com o que você estava fazendo. Se mandar print, tape o nome do seu personagem e o chat.
+
+## Créditos e licença
+
+Feito pelo Buzi. Fontes dos guias, dos preços e das bibliotecas em [CREDITOS.md](CREDITOS.md). Pode baixar e usar de graça; para vender ou republicar, veja [LICENCA.md](LICENCA.md).
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

@@ -1,0 +1,66 @@
+{
+  "name": "olho-de-gato",
+  "productName": "Olho de Gato",
+  "version": "1.0.0",
+  "description": "Overlay do Path of Exile 2 em português: guia dos Atos, preço com Ctrl+C, preços no inventário e na Expedição.",
+  "main": "app/main.js",
+  "author": "Buzi",
+  "license": "SEE LICENSE IN LICENCA.md",
+  "private": true,
+  "homepage": "https://github.com/lbfpalmieri/olho-de-gato",
+  "repository": { "type": "git", "url": "https://github.com/lbfpalmieri/olho-de-gato.git" },
+  "scripts": {
+    "start": "electron .",
+    "instalador": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "buzi.olhodegato",
+    "productName": "Olho de Gato",
+    "copyright": "Buzi",
+    "asar": false,
+    "electronLanguages": ["pt-BR", "en-US"],
+    "files": [
+      "package.json",
+      "app/**/*",
+      "dados/guia.js",
+      "dados/ato*.js",
+      "dados/nomes-pt.json",
+      "icone/olho.ico",
+      "icone/olho.png",
+      "LICENCA.md",
+      "CREDITOS.md"
+    ],
+    "directories": { "output": "pronto" },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true
+    },
+    "win": {
+      "icon": "icone/olho.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Olho de Gato",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": ["pt_BR"],
+      "language": "1046",
+      "artifactName": "Olho-de-Gato-Instalador.exe"
+    },
+    "portable": { "artifactName": "Olho-de-Gato-Portatil.exe" }
+  }
+}
