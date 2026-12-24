@@ -61,7 +61,7 @@ Na lista de recompensas da **Expedição**, aperte **Ctrl+Shift+E** e cada linha
 
 Na janela de recompensas do **Ritual**, ele mostra o preço dos ômens e das moedas em cima de cada um. Arma, armadura e anel não têm preço pelo desenho: nesses, use o Ctrl+C. O Ritual foi testado em telas 16:9 (1920x1080 e parecidas); em tela ultrawide ele tenta achar a janela, mas eu não tive como conferir.
 
-Cada aperto lê a tela uma vez. Rolou a lista ou mudou alguma coisa na janela? Aperte de novo. Fechou a janela e voltou a jogar? Os preços saem sozinhos logo depois que o mouse se afasta dela, ou em poucos segundos com o mouse parado.
+Cada aperto lê a tela uma vez. Rolou a lista ou mudou alguma coisa na janela? Aperte de novo. Fechou a janela e voltou a jogar? Os preços saem sozinhos assim que o mouse volta a andar pelo jogo, ou em poucos segundos com ele parado.
 
 <p align="center">
   <img src="imagens/expedicao.png" alt="Preço ao lado de cada linha da Expedição" width="470">

@@ -189,7 +189,7 @@ function iniciar() {
       estado.nivelArea = +m[1];
       estado.nome = null;
       if (!estado.vistas.includes(m[2])) estado.vistas.push(m[2]);
-      if (!silencioso) enviar('area');
+      if (!silencioso) { pararTudo(); enviar('area'); } // trocou de área: a janela dos preços já fechou
       return;
     }
     m = reCena.exec(l);
@@ -523,13 +523,13 @@ function iniciar() {
 
   // ---------- preços que ficam na tela por um tempo ----------
   // O programa não olha a tela sozinho, então não sabe quando a lista ou o inventário fechou: quem diz a hora de o preço
-  // sair é a posição do mouse (vidas.js) ou o jogo saindo da frente.
+  // sair é o mouse (vidas.js), a troca de área ou o jogo saindo da frente.
   const vidas = new Map(); // nome → { area, tempos, esconder, espera()... }
   let relogioVidas = null;
   function darVida(nome, area, tempos, esconder, espera) {
-    const v = vidasMod.nova({ area, tempos: vidasMod.TEMPOS[tempos], mouse: mousePx(), agora: Date.now(), passo: 120 * escalaDe(jogoPx()), antes: vidas.get(nome) });
+    const v = vidasMod.nova({ area, tempos: vidasMod.TEMPOS[tempos], mouse: mousePx(), agora: Date.now(), escala: escalaDe(jogoPx()), antes: vidas.get(nome) });
     vidas.set(nome, { ...v, esconder, espera });
-    if (!relogioVidas) relogioVidas = setInterval(verVidas, 150);
+    if (!relogioVidas) relogioVidas = setInterval(verVidas, 100);
   }
   function tirarVida(nome) {
     vidas.delete(nome);
@@ -537,7 +537,7 @@ function iniciar() {
   }
   function verVidas() {
     const p = mousePx(), t = Date.now();
-    for (const [nome, v] of [...vidas]) if (vidasMod.acabou(v, p, t, !!(v.espera && v.espera(t)))) { tirarVida(nome); v.esconder(); }
+    for (const [nome, v] of [...vidas]) if (vidasMod.acabou(v, p, t, v.espera && v.espera(t))) { tirarVida(nome); v.esconder(); }
   }
 
   // ---------- o recado da atualização ----------
@@ -926,7 +926,7 @@ function iniciar() {
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
     const folga = g.s * 0.6;
     darVida('inv', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, 'inv', pararInv,
-      (t) => (caixaDesde && t - caixaDesde < 180000) || (invSeg && [...invSeg.marcas.values()].some((x) => x.pendente && t - x.em < 60000)));
+      (t) => (caixaDesde && t - caixaDesde < 180000 ? 'caixa' : invSeg && [...invSeg.marcas.values()].some((x) => x.pendente && t - x.em < 60000) ? 'preco' : false));
   }
   function esconderInv() {
     tirarVida('inv'); caixaDesde = 0;
