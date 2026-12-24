@@ -1404,11 +1404,14 @@ function iniciar() {
     win = new BrowserWindow({
       width: Math.round(LARGURA * tamanho()), height: 300, x: p.x, y: p.y,
       frame: false, transparent: true, resizable: false, alwaysOnTop: true,
-      skipTaskbar: !MODO_PRINT, focusable: false, hasShadow: false, show: false,
+      skipTaskbar: !MODO_PRINT, focusable: process.platform === 'linux' && !MODO_PRINT, hasShadow: false, show: false,
       title: 'Olho de Gato', icon: ICONE, backgroundColor: '#00000000',
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
+    if (process.platform === 'linux' && !MODO_PRINT) {
+      try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+    }
     // Linux/X11: alternar ignoreMouseEvents a cada hover derruba cliques; janela fica interativa e o recorte
     // (formaVisivel) deixa só o conteúdo visível pegar clique.
     if (MODO_PRINT) {} else if (process.platform === 'linux') win.setIgnoreMouseEvents(false);
@@ -1650,16 +1653,67 @@ function iniciar() {
     };
     atualizarAtalhos();
     win.on('moved', () => { if (mover) { guardarLugar(lugarAntes); lugarAntes = win.getPosition(); } });
+
+  // Linux/XWayland: o Wine segura XGrabPointer enquanto o jogo tem foco, comendo os cliques no overlay.
+  // Solta o grab só enquanto o cursor está sobre a parte visível do painel; fora dela o jogo retoma o grab.
+  if (process.platform === 'linux' && !MODO_PRINT) {
+    const py = [
+      'import ctypes, select, sys, time',
+      'x = ctypes.CDLL("libX11.so.6")',
+      'x.XOpenDisplay.argtypes = [ctypes.c_char_p]; x.XOpenDisplay.restype = ctypes.c_void_p',
+      'x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]; x.XDefaultRootWindow.restype = ctypes.c_ulong',
+      'x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint)]',
+      'x.XUngrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong]',
+      'x.XFlush.argtypes = [ctypes.c_void_p]',
+      'd = x.XOpenDisplay(None)',
+      'rootwin = x.XDefaultRootWindow(d)',
+      'if not d: sys.exit(1)',
+      'b = [0, 0, 0, 0]',
+      'line = sys.stdin.readline().strip(); b = list(map(int, line.split())) if line else b',
+      'root = ctypes.c_ulong(); child = ctypes.c_ulong(); rx = ctypes.c_int(); ry = ctypes.c_int(); wx = ctypes.c_int(); wy = ctypes.c_int(); mask = ctypes.c_uint()',
+      'while True:',
+      '    if select.select([sys.stdin], [], [], 0)[0]:',
+      '        line = sys.stdin.readline().strip()',
+      '        if line: b = list(map(int, line.split()))',
+      '    if x.XQueryPointer(d, rootwin, ctypes.byref(root), ctypes.byref(child), ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):',
+      '        if b[0] <= rx.value < b[0] + b[2] and b[1] <= ry.value < b[1] + b[3]:',
+      '            x.XUngrabPointer(d, 0); x.XFlush(d)',
+      '    time.sleep(0.03)',
+    ].join('\n');
+    let grabProc = null;
+    function enviarBounds() {
+      if (!grabProc || !grabProc.stdin || !win || win.isDestroyed()) return;
+      const r = aVista(), s = screen.getDisplayMatching(r).scaleFactor || 1;
+      try { grabProc.stdin.write(`${Math.round(r.x * s)} ${Math.round(r.y * s)} ${Math.round(r.width * s)} ${Math.round(r.height * s)}\n`); } catch {}
+    }
+    try {
+      grabProc = spawn('python3', ['-c', py], { stdio: ['pipe', 'ignore', 'ignore'] });
+      enviarBounds();
+      win.on('moved', enviarBounds);
+      win.on('resize', enviarBounds);
+      win.on('show', enviarBounds);
+      const iv = setInterval(enviarBounds, 1000);
+      app.on('will-quit', () => { clearInterval(iv); try { grabProc.kill(); } catch {} });
+    } catch {}
+  }
+
     // monitor ligado, desligado ou com outra resolução: a janela volta pra dentro da tela
     let telaMudou = null;
     for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, () => { clearTimeout(telaMudou); telaMudou = setTimeout(() => { if (!mover && !arrasto) { topoAberto = null; mandarModo(); } }, 600); });
   });
 
+  // sinal Unix para atalho de desktop (Linux): kill -USR1 <pid do processo principal>
+  process.on('SIGUSR1', () => { try { if (preso()) verTrava(); else alternarVisivel(); } catch {} });
+  process.on('SIGUSR2', () => { try { if (!preso()) { alternarRecolhido(false); mostrarAte = Date.now() + 30000; aplicarVisibilidade(); if (win && !win.isDestroyed()) { win.show(); win.moveTop(); win.focus(); } } } catch {} });
   // abrir de novo mostra a janela; "--sair" fecha o que está aberto
   app.on('second-instance', (_e, argv) => {
     if (argv.includes('--sair')) { app.quit(); return; }
     if (preso()) { verTrava(); return; }
-    if (win) { visivel = true; mostrarAte = Date.now() + 30000; aplicarVisibilidade(); montarMenu(); }
+    if (!win) return;
+    if (argv.includes('--toggle')) { alternarVisivel(); return; }
+    if (argv.includes('--recolher')) { alternarRecolhido(true); return; }
+    if (argv.includes('--mostrar')) { alternarRecolhido(false); mostrarAte = Date.now() + 30000; aplicarVisibilidade(); try { win.show(); win.moveTop(); win.focus(); } catch {} return; }
+    visivel = true; mostrarAte = Date.now() + 30000; aplicarVisibilidade(); montarMenu();
   });
   app.on('will-quit', () => {
     saindo = true;
