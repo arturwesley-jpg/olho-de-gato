@@ -19,7 +19,7 @@ O Olho de Gato nasceu de boa fé, pra facilitar o jogo de quem quisesse usar, de
 
 A comunidade avisou nos comentários do vídeo, eu fui ler a [política oficial da GGG](https://www.pathofexile.com/developer/docs) e pesquisar o assunto a fundo, e refiz essa parte. **Desde a versão 1.1.0, ele segue essa regra: só lê quando você aperta a tecla, uma vez por aperto.**
 
-- **Ainda usa a 1.0? Pare de usar e [baixe a versão nova](https://github.com/lbfpalmieri/olho-de-gato/releases/latest).** As suas configurações continuam.
+- **Já tem o Olho de Gato? É só atualizar.** Não precisa desinstalar nada: abra o [instalador novo](https://github.com/lbfpalmieri/olho-de-gato/releases/latest) e ele troca a versão antiga sozinho, com as suas configurações. Só não use mais a 1.0.
 - A GGG não aprova nenhum programa de terceiros, então ninguém pode prometer risco zero. Usar é uma decisão sua. Os detalhes estão em [E a regra da GGG?](https://github.com/lbfpalmieri/olho-de-gato#e-a-regra-da-ggg)
 
 Obrigado a todo mundo que avisou. 👊🏻
