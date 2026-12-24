@@ -19,7 +19,7 @@ O Olho de Gato nasceu de boa fé, pra facilitar o jogo de quem quisesse usar, de
 
 A comunidade avisou nos comentários do vídeo, eu fui ler a [política oficial da GGG](https://www.pathofexile.com/developer/docs) e pesquisar o assunto a fundo, e refiz essa parte. **Desde a versão 1.1.0, ele segue essa regra: só lê quando você aperta a tecla, uma vez por aperto.**
 
-- **Já tem o Olho de Gato? É só atualizar.** Não precisa desinstalar nada: abra o [instalador novo](https://github.com/lbfpalmieri/olho-de-gato/releases/latest) e ele troca a versão antiga sozinho, com as suas configurações. Só não use mais a 1.0.
+- **Já tem o Olho de Gato? É só atualizar.** Não precisa desinstalar nada: abra o [instalador novo](https://github.com/lbfpalmieri/olho-de-gato/releases/latest) e ele troca a versão antiga sozinho, com as suas configurações. Só não use mais a 1.0. Da versão 1.2.0 em diante, [atualizar é um clique](https://github.com/lbfpalmieri/olho-de-gato#como-atualizar), dentro do próprio programa.
 - A GGG não aprova nenhum programa de terceiros, então ninguém pode prometer risco zero. Usar é uma decisão sua. Os detalhes estão em [E a regra da GGG?](https://github.com/lbfpalmieri/olho-de-gato#e-a-regra-da-ggg)
 
 Obrigado a todo mundo que avisou. 👊🏻
@@ -29,10 +29,18 @@ Obrigado a todo mundo que avisou. 👊🏻
 1. Clique em **Baixar o instalador**, aqui em cima.
 2. Abra o arquivo `Olho-de-Gato-Instalador.exe` que caiu na pasta Downloads.
 3. Se o Windows mostrar uma tela azul dizendo que protegeu o computador, clique em **Mais informações** e depois em **Executar assim mesmo**. [Por que isso aparece?](#o-windows-avisou-que-o-programa-é-desconhecido)
-4. Pronto: ele instala sozinho, cria o ícone na área de trabalho e abre.
+4. Pronto: ele instala sozinho, cria o ícone na área de trabalho e abre. Na primeira vez, leia os [termos de uso](TERMOS.md) e clique em **Li e aceito**.
 5. No jogo, deixe a tela em **Windowed Fullscreen** (Options › Graphics › Display Mode). Em tela cheia comum, nada consegue aparecer por cima do jogo.
 
 **Versão portátil:** é um arquivo só. Coloque numa pasta e abra com dois cliques, sem instalar nada. Ela guarda as suas marcações numa pasta ao lado do arquivo.
+
+## Como atualizar
+
+**Da versão 1.2.0 em diante:** quando sai uma versão nova, aparece um aviso com o botão **Atualizar agora**. Clicou, ele baixa daqui, confere se o arquivo é o original, instala e abre de novo sozinho. As suas configurações e marcações continuam.
+
+Para ninguém ficar numa versão antiga sem saber, o programa só volta a funcionar depois de atualizar. Se a versão sair enquanto você joga, ele só avisa e deixa para pedir quando o jogo fechar ou abrir de novo.
+
+**Da 1.0 ou da 1.1 para a nova:** essa é a última vez na mão. Abra o [instalador novo](https://github.com/lbfpalmieri/olho-de-gato/releases/latest) por cima, sem desinstalar nada. Na versão portátil, troque o arquivo antigo pelo novo, na mesma pasta.
 
 ## O que ele faz
 
@@ -96,7 +104,7 @@ O código inteiro está nesta página, para quem quiser conferir.
 
 **Ele usa:** o arquivo de registro do jogo (`Client.txt`, para saber em que área você está), o texto do item que você copia com Ctrl+C e a imagem da tela do jogo, lida pelo próprio Windows, no seu computador.
 
-**Ele não faz:** não altera o jogo nem os arquivos dele, não lê a memória do jogo, não aperta tecla nem clica por você, não pede login, senha ou cookie, e não manda nada sobre você para o autor. Pela internet, só conversa com o site oficial do Path of Exile, com o poe.ninja (preços) e com o GitHub (para avisar de versão nova).
+**Ele não faz:** não altera o jogo nem os arquivos dele, não lê a memória do jogo, não aperta tecla nem clica por você, não pede login, senha ou cookie, e não manda nada sobre você para o autor. Pela internet, só conversa com o site oficial do Path of Exile, com o poe.ninja (preços) e com o GitHub (para saber se saiu versão nova e baixá-la quando você clica em Atualizar agora).
 
 ### E a regra da GGG?
 
@@ -104,7 +112,7 @@ A [política da GGG para programas de terceiros](https://www.pathofexile.com/dev
 
 A versão 1.0 lia a tela várias vezes seguidas, o que não seguia essa regra. **Se você ainda usa a 1.0, atualize.**
 
-A GGG não aprova nem recomenda nenhum programa de terceiros, e este não tem ligação com ela. Por isso ninguém pode prometer risco zero: o que dá para fazer é seguir a regra publicada sobre leitura, e é o que esta versão faz. A busca de preço usa os mesmos endereços do site de trade que os outros programas de preço usam; a GGG não oferece um endereço oficial para isso no PoE 2.
+A GGG não aprova nem recomenda nenhum programa de terceiros, e este não tem ligação com ela. Por isso ninguém pode prometer risco zero: o que dá para fazer é seguir a regra publicada sobre leitura, e é o que esta versão faz. Usar é por sua conta e risco, e o autor não se responsabiliza por nenhum tipo de banimento: está nos [termos de uso](TERMOS.md). A busca de preço usa os mesmos endereços do site de trade que os outros programas de preço usam; a GGG não oferece um endereço oficial para isso no PoE 2.
 
 Os preços são uma estimativa pelo que está à venda. Antes de vender algo caro, confira no site de trade.
 
@@ -138,6 +146,6 @@ Conte em [Issues](https://github.com/lbfpalmieri/olho-de-gato/issues), com o que
 
 ## Créditos e licença
 
-Feito pelo Buzi. Fontes dos guias, dos preços e das bibliotecas em [CREDITOS.md](CREDITOS.md). Pode baixar e usar de graça; para vender ou republicar, veja [LICENCA.md](LICENCA.md).
+Feito pelo Buzi. Fontes dos guias, dos preços e das bibliotecas em [CREDITOS.md](CREDITOS.md). Pode baixar e usar de graça, dentro dos [termos de uso](TERMOS.md); para vender ou republicar, veja [LICENCA.md](LICENCA.md).
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

@@ -18,6 +18,15 @@ contextBridge.exposeInMainWorld('olho', {
   fecharTeclas: () => ipcRenderer.send('fechar-teclas'),
   aoTeclas: (f) => ipcRenderer.on('teclas', (_e, d) => f(d)),
   novidadeLida: () => ipcRenderer.send('novidade-lida'),
+  // cartão "saiu versão nova"
+  atualizarInfo: () => ipcRenderer.invoke('atualizar-info'),
+  atualizarAgora: () => ipcRenderer.send('atualizar-agora'),
+  atualizarPagina: () => ipcRenderer.send('atualizar-pagina'),
+  fecharPrograma: () => ipcRenderer.send('fechar-programa'),
+  // cartão dos termos de uso
+  aceitarTermos: () => ipcRenderer.send('aceitar-termos'),
+  lerTermos: () => ipcRenderer.send('ler-termos'),
+  aoAtualizar: (f) => ipcRenderer.on('atualizar', (_e, d) => f(d)),
   aoFoto: (f) => ipcRenderer.on('foto', (_e, sim) => f(sim)),
   aoTelaAviso: (f) => ipcRenderer.on('tela-aviso', (_e, d) => f(d)),
   aoInventario: (f) => ipcRenderer.on('inventario', (_e, d) => f(d)),

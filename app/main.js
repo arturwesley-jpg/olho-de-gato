@@ -11,12 +11,15 @@ const { execFile, spawn } = require('child_process');
 const precoMod = require('./preco.js');
 const invMod = require('./inventario.js');
 const teclas = require('./teclas.js');
+const atualizador = require('./atualizador.js');
 const os = require('os');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
 const LARGURA = 410;
 const PAGINA = 'https://github.com/lbfpalmieri/olho-de-gato/releases/latest';
+const TERMOS = 1; // versão dos termos de uso (TERMOS.md). Mudou o texto pra valer? Some 1: todo mundo vê e aceita de novo
+const TERMOS_EM = 'https://github.com/lbfpalmieri/olho-de-gato/blob/main/TERMOS.md';
 const VERSOES = 'https://api.github.com/repos/lbfpalmieri/olho-de-gato/releases/latest';
 // programas do Windows pelo caminho inteiro (nunca um "powershell.exe" que esteja em outra pasta)
 const SYS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
@@ -26,6 +29,8 @@ const args = process.argv.slice(1);
 const arg = (n) => { const a = args.find((x) => x.startsWith(`--${n}=`)); return a ? a.slice(n.length + 3) : null; };
 // os modos de teste (print, OLHO_...) só existem rodando pelo código; no programa instalado ficam desligados
 const AMB = app.isPackaged ? {} : process.env;
+const VERSAO = AMB.OLHO_VERSAO || app.getVersion();
+const PORTATIL = app.isPackaged ? process.env.PORTABLE_EXECUTABLE_FILE || null : null;
 const MODO_PRINT = app.isPackaged ? null : arg('print');
 // modo print (teste): a aba vem do arquivo de estado
 function abaDoTeste() {
@@ -256,11 +261,12 @@ function iniciar() {
         jogoAberto = on; estado.jogo = on; enviar('jogo');
         if (tray) tray.setToolTip(on ? 'Olho de Gato (PoE2)' : 'Olho de Gato: esperando o PoE2 abrir');
         if (on) {
+          jogoAbriu();
           ocrIniciar(); // só abre o leitor (sem olhar a tela), pra responder rápido quando você apertar a tecla
           // e já baixa os desenhos das moedas e runas: sem isso, o primeiro Ctrl+Shift+E no inventário demorava uns 5 s
           if (!MODO_PRINT && cfg.precos !== false) try { trabalhador().postMessage({ tipo: 'carregar' }); } catch {}
         }
-        else { pararTudo(); ocrParar(); }
+        else { pararTudo(); ocrParar(); if (nova && nova.arquivo) trancar(); }
       }
       aplicarVisibilidade();
     });
@@ -271,7 +277,7 @@ function iniciar() {
   let mostrarAte = Date.now() + 20000;
   function aplicarVisibilidade() {
     if (!win || win.isDestroyed() || MODO_PRINT) return;
-    const mostrar = visivel && (jogoAberto !== false || mover || Date.now() < mostrarAte);
+    const mostrar = visivel && !preso() && (jogoAberto !== false || mover || Date.now() < mostrarAte);
     if (mostrar && !win.isVisible()) { win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); }
     if (!mostrar && win.isVisible()) { win.hide(); if (!visivel) pararTudo(); }
   }
@@ -500,7 +506,10 @@ function iniciar() {
     };
   }
   const lerUmaCopia = umaPorCtrlC((mouse) => lerCopia(mouse));
-  function aoCopiar(doJogo, mouse) { if (doJogo && cfg.precos !== false) lerUmaCopia(mouse); }
+  function aoCopiar(doJogo, mouse) {
+    if (doJogo && preso()) { verTrava(); return; }
+    if (doJogo && cfg.precos !== false) lerUmaCopia(mouse);
+  }
   // Veio vazio? Não tenta de novo sozinho: pede outro Ctrl+C.
   async function lerCopia(mouse) {
     const t = await lerClipboard();
@@ -550,7 +559,7 @@ function iniciar() {
     if (!cfg.avisoRegra) { cfg.avisoRegra = true; salvarCfg(); }
   }
   function verNovidade() {
-    const naFrente = jogoAberto === true && frenteJogo !== false && visivel && !mover;
+    const naFrente = jogoAberto === true && frenteJogo !== false && visivel && !mover && !preso();
     if (!naFrente) { if (novWin && !novWin.isDestroyed() && novWin.isVisible()) novWin.hide(); return; }
     if (!novWin || novWin.isDestroyed()) {
       novWin = new BrowserWindow({
@@ -979,7 +988,7 @@ function iniciar() {
     atalhosLigados = quer;
     if (!quer) { globalShortcut.unregisterAll(); return; }
     const uso = teclas.emUso(cfg.teclas);
-    for (const [id, f] of Object.entries(atalhos)) { try { if (uso[id]) globalShortcut.register(uso[id], f); } catch {} }
+    for (const [id, f] of Object.entries(atalhos)) { try { if (uso[id]) globalShortcut.register(uso[id], () => { if (preso()) verTrava(); else f(); }); } catch {} }
   }
   // o Windows repete o atalho enquanto a tecla fica segurada. Segurar é UM aperto: as teclas que leem a tela só valem de
   // novo depois de 1,1 s sem repetição (a espera mais longa do Windows antes de repetir é 1 s)
@@ -1054,28 +1063,155 @@ function iniciar() {
   }
 
   // ---------- versão nova ----------
-  // pergunta ao GitHub qual é a última versão (não baixa nem instala nada sozinho): só avisa e põe o link no menu
-  let versaoNova = null;
-  const maior = (a, b) => { const p = (v) => String(v).split('.').map(Number); const x = p(a), y = p(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-  async function verVersao() {
+  // Pergunta ao GitHub qual é a última versão. Tem uma mais nova? Aparece o cartão com o botão "Atualizar agora", e o
+  // Olho de Gato fica trancado (sem painel, sem teclas, sem preço) até atualizar. Pra não atrapalhar ninguém no meio de
+  // uma luta, só tranca quando o programa abre, quando o jogo abre ou quando o jogo fecha; com o jogo rolando, só avisa.
+  // Não conseguiu perguntar (sem internet, GitHub fora do ar) ou a versão nova veio incompleta: não tranca.
+  const VERSOES_EM = AMB.OLHO_VERSOES || VERSOES;
+  const VE_VERSAO = !MODO_PRINT && (app.isPackaged || !!AMB.OLHO_VERSOES);
+  const PASTA_ATU = path.join(DADOS, 'atualizacao');
+  let nova = null, trancado = false, baixando = false, atuWin = null;
+  let atuFase = { fase: 'pronto' }; // o que o cartão está mostrando
+  let momento = Date.now(), ultimaVez = 0; // hora em que o programa (ou o jogo) abriu; última pergunta que deu certo
+  function jogoAbriu() {
+    momento = Date.now();
+    if (VE_VERSAO && Date.now() - ultimaVez > 600000) verVersao();
+    else if (nova && nova.arquivo) trancar();
+  }
+  async function verVersao() { // true = o GitHub respondeu
+    if (baixando) return true;
+    let j;
     try {
-      const r = await net.fetch(VERSOES, { headers: { 'User-Agent': 'OlhoDeGato', Accept: 'application/vnd.github+json' } });
-      if (!r.ok) return;
-      const j = await r.json();
-      const v = /^v?(\d+\.\d+\.\d+)$/.exec(String(j.tag_name || ''));
-      if (!v || !maior(v[1], app.getVersion()) || versaoNova === v[1]) return;
-      versaoNova = v[1];
-      montarMenu();
-      // a primeira linha do texto da versão diz o motivo; a janela aparece mesmo com o jogo fechado, pra dar tempo de ler
-      const motivo = String(j.body || '').split('\n')[0].replace(/[*_`#]/g, '').trim().slice(0, 160);
-      mostrarAte = Math.max(mostrarAte, Date.now() + 30000);
+      const r = await net.fetch(VERSOES_EM, { headers: { 'User-Agent': 'OlhoDeGato', Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+      if (!r.ok) return false;
+      j = await r.json();
+    } catch { return false; }
+    ultimaVez = Date.now();
+    const n = atualizador.lerVersao(j, { atual: VERSAO, portatil: !!PORTATIL, base: AMB.OLHO_BAIXAR || atualizador.BASE });
+    if (!n || baixando) return true;
+    const jaSabia = !!nova && nova.versao === n.versao && !!nova.arquivo === !!n.arquivo;
+    nova = n;
+    montarMenu();
+    if (n.arquivo && (jogoAberto !== true || Date.now() - momento < 45000)) { trancar(); return true; }
+    if (jaSabia || trancado) return true;
+    mostrarAte = Math.max(mostrarAte, Date.now() + 30000);
+    aplicarVisibilidade();
+    avisar(`Saiu a versão ${n.versao} do Olho de Gato.${n.motivo ? ` ${n.motivo}` : ''} Pra atualizar: botão direito no olho perto do relógio.`, 25000);
+    return true;
+  }
+  async function primeiraVersao() { // logo ao abrir; sem internet, tenta mais algumas vezes
+    for (const s of [0, 5, 20, 60, 300]) { await new Promise((r) => setTimeout(r, s * 1000)); if (saindo || await verVersao()) return; }
+  }
+  // ---------- termos de uso ----------
+  // Na primeira vez (e quando os termos mudam), o programa só funciona depois do "Li e aceito". Com versão nova pra
+  // instalar, ela vem antes: o aceite aparece na versão que a pessoa vai usar.
+  let termosWin = null, recado = null; // recado = o aviso que esperou o aceite pra aparecer
+  const semAceite = () => !MODO_PRINT && cfg.termos !== TERMOS;
+  const preso = () => trancado || semAceite();
+  function verTrava() { if (trancado) verAtualizar(); else verTermos(); }
+  function verTermos() {
+    if (!semAceite() || trancado) return;
+    if (termosWin && !termosWin.isDestroyed()) { mostrarCartao(termosWin); return; }
+    termosWin = abrirCartao({ pagina: 'termos.html', titulo: 'Olho de Gato: termos de uso', larg: 640, alt: 662, aoFechar: (w) => { if (termosWin === w) termosWin = null; } });
+  }
+  function fecharTermos() { if (termosWin && !termosWin.isDestroyed()) termosWin.destroy(); termosWin = null; }
+  function aceitarTermos() {
+    if (!semAceite()) return;
+    cfg.termos = TERMOS; cfg.termosEm = new Date().toISOString(); salvarCfg();
+    fecharTermos();
+    visivel = true;
+    mostrarAte = Math.max(mostrarAte, Date.now() + 90000); // com o jogo fechado, dá tempo de ler as boas-vindas
+    aplicarVisibilidade();
+    montarMenu();
+    if (recado) { avisar(...recado); recado = null; }
+  }
+
+  function trancar() {
+    if (!nova || !nova.arquivo) return;
+    if (!trancado) {
+      trancado = true;
+      if (mover) travar(false);
+      pararTudo();
+      if (tecWin && !tecWin.isDestroyed()) tecWin.close();
+      fecharTermos();
       aplicarVisibilidade();
-      avisar(`Saiu a versão ${versaoNova} do Olho de Gato.${motivo ? ` ${motivo}` : ''} Pra baixar: botão direito no olho perto do relógio.`, 25000);
-    } catch {}
+      montarMenu();
+    }
+    verAtualizar();
+  }
+  const atuDados = () => ({ versao: nova ? nova.versao : '', motivo: nova ? nova.motivo : '', tamanho: nova && nova.arquivo ? nova.arquivo.tamanho : 0, ...atuFase });
+  function mudarFase(f) { atuFase = f; if (atuWin && !atuWin.isDestroyed()) atuWin.webContents.send('atualizar', atuDados()); }
+  function verAtualizar() {
+    if (MODO_PRINT) return;
+    if (atuWin && !atuWin.isDestroyed()) { mostrarCartao(atuWin); return; }
+    atuWin = abrirCartao({ pagina: 'atualizar.html', titulo: 'Olho de Gato: versão nova', larg: 600, alt: 440, aoFechar: (w) => { if (atuWin === w) atuWin = null; } });
+  }
+  // os dois cartões que trancam o programa (versão nova e termos): no meio do monitor do jogo, ou do principal com o jogo fechado
+  function mostrarCartao(w) { if (w.isDestroyed()) return; if (w.isMinimized()) w.restore(); w.showInactive(); w.setAlwaysOnTop(true, 'screen-saver'); }
+  function abrirCartao({ pagina, titulo, larg, alt, aoFechar }) {
+    const d = (jogoAberto && areaJogo ? screen.getDisplayMatching(screen.screenToDipRect(null, areaJogo)) : screen.getPrimaryDisplay()).workArea;
+    const w = new BrowserWindow({
+      x: Math.round(d.x + (d.width - larg) / 2), y: Math.round(d.y + Math.max(10, (d.height - alt) * 0.4)), width: larg, height: alt,
+      frame: false, transparent: true, resizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
+      hasShadow: false, show: false, backgroundColor: '#00000000', icon: ICONE, title: titulo,
+      webPreferences: { ...PREF_ROTULOS, partition: 'atualizar', backgroundThrottling: false },
+    });
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.on('closed', () => aoFechar(w));
+    w.once('ready-to-show', () => mostrarCartao(w));
+    w.loadFile(path.join(__dirname, pagina));
+    return w;
+  }
+  async function atualizarAgora() {
+    if (baixando || !nova || !nova.arquivo) return;
+    baixando = true;
+    const n = nova, total = n.arquivo.tamanho;
+    let ultimo = 0;
+    try {
+      mudarFase({ fase: 'baixando', feito: 0, total });
+      const destino = PORTATIL ? atualizador.nomeProvisorio(PORTATIL) : path.join(PASTA_ATU, n.arquivo.nome);
+      await atualizador.baixar({ fetch: (u, o) => net.fetch(u, o), arquivo: n.arquivo, destino,
+        aoAndar: (feito) => { const t = Date.now(); if (t - ultimo > 150 || feito === total) { ultimo = t; mudarFase({ fase: 'baixando', feito, total }); } } });
+      mudarFase({ fase: 'instalando' });
+      await new Promise((r) => setTimeout(r, 1200)); // dá tempo de ler
+      cfg.atualizando = n.versao;
+      if (PORTATIL && !atualizador.ehProvisorio(PORTATIL)) cfg.portatil = path.basename(PORTATIL); // o nome que a pessoa usa
+      salvarCfg();
+      // instalador: em silêncio, por cima da versão antiga, e abre o programa de novo no fim. Portátil: só abre a versão nova.
+      if (PORTATIL) app.releaseSingleInstanceLock();
+      await atualizador.abrirSolto(destino, PORTATIL ? [] : ['--updated', '/S', '--force-run']);
+      app.quit();
+    } catch (e) {
+      baixando = false;
+      app.requestSingleInstanceLock();
+      if (cfg.atualizando) { delete cfg.atualizando; salvarCfg(); }
+      mudarFase({ fase: 'erro', erro: e && e.nosso ? e.message : 'aconteceu um erro inesperado.' });
+      verAtualizar();
+    }
+  }
+  // ao abrir: diz se a atualização deu certo e apaga o que ela deixou
+  function depoisDeAtualizar() {
+    const para = cfg.atualizando;
+    if (para) {
+      delete cfg.atualizando; salvarCfg();
+      if (atualizador.maior(para, VERSAO)) atuFase = { fase: 'erro', erro: 'a instalação não terminou.' };
+      else { const a = [`Pronto: Olho de Gato atualizado para a versão ${VERSAO}.`, 12000]; if (semAceite()) recado = a; else avisar(...a); }
+    }
+    // portátil recém-atualizado: fica no lugar do arquivo de sempre assim que o antigo fechar
+    const trocar = (vez) => {
+      if (saindo || baixando) return;
+      if (!atualizador.porNoLugar(PORTATIL, path.join(path.dirname(PORTATIL), path.basename(cfg.portatil || atualizador.NOMES.portatil))) && vez < 20) setTimeout(() => trocar(vez + 1), 5000);
+    };
+    if (PORTATIL && atualizador.ehProvisorio(PORTATIL)) setTimeout(() => trocar(1), 6000);
+    const sobras = [path.join(PASTA_ATU, atualizador.NOMES.instalado)];
+    if (PORTATIL) for (const p of atualizador.PROVISORIOS) if (p !== path.basename(PORTATIL)) sobras.push(path.join(path.dirname(PORTATIL), p));
+    const limpar = (vez) => { if (!baixando && !atualizador.limparSobras(sobras) && vez < 5) setTimeout(() => limpar(vez + 1), 30000); };
+    setTimeout(() => limpar(1), 10000); // o instalador ainda pode estar fechando
   }
 
   function alternarVisivel() {
     if (!win) return;
+    if (preso()) { verTrava(); return; }
     visivel = !visivel;
     if (visivel) mostrarAte = Date.now() + 30000;
     aplicarVisibilidade();
@@ -1144,9 +1280,29 @@ function iniciar() {
 
   function montarMenu() {
     if (!tray) return;
+    const daVersao = !nova ? [] : nova.arquivo ? [{ label: `Atualizar agora (${nova.versao})`, click: () => { trancar(); atualizarAgora(); } }] : [{ label: `Baixar a versão nova (${nova.versao})…`, click: () => shell.openExternal(PAGINA) }];
+    if (trancado) {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        ...daVersao,
+        { label: 'Baixar pela página…', click: () => shell.openExternal(PAGINA) },
+        { type: 'separator' },
+        { label: `Olho de Gato ${VERSAO}`, enabled: false },
+        { label: 'Fechar o Olho de Gato', click: () => app.quit() },
+      ]));
+      return;
+    }
+    if (semAceite()) {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Ver os termos de uso', click: verTermos },
+        { label: `Olho de Gato ${VERSAO}`, enabled: false },
+        { type: 'separator' },
+        { label: 'Fechar o Olho de Gato', click: () => app.quit() },
+      ]));
+      return;
+    }
     const tc = carasTeclas(), tam = tamanho(), auto = !preco || !preco.ligaFixa();
     tray.setContextMenu(Menu.buildFromTemplate([
-      ...(versaoNova ? [{ label: `Baixar a versão nova (${versaoNova})…`, click: () => shell.openExternal(PAGINA) }, { type: 'separator' }] : []),
+      ...daVersao, ...(daVersao.length ? [{ type: 'separator' }] : []),
       { label: visivel ? `Esconder  (${tc.mostrar})` : `Mostrar  (${tc.mostrar})`, click: alternarVisivel },
       { label: mover ? `Travar no lugar  (${tc.mover})` : `Mover a janela  (${tc.mover})`, click: () => travar(!mover) },
       { label: cfg.compacto ? `Modo completo  (${tc.compacto})` : `Modo compacto  (${tc.compacto})`, click: alternarCompacto },
@@ -1166,7 +1322,7 @@ function iniciar() {
       { label: 'Escolher o Client.txt do jogo…', click: escolherLog },
       { label: 'Voltar a janela pro canto', click: () => { delete cfg.x; delete cfg.y; salvarCfg(); const p = posInicial(); win.setPosition(p.x, p.y); aplicarVisibilidade(); win.webContents.send('modo', { mover, compacto: !!cfg.compacto, espaco: espacoLivre() }); } },
       { type: 'separator' },
-      { label: `Olho de Gato ${app.getVersion()}`, enabled: false },
+      { label: `Olho de Gato ${VERSAO}`, enabled: false },
       { label: 'Fechar o Olho de Gato', click: () => app.quit() },
     ]));
   }
@@ -1223,6 +1379,12 @@ function iniciar() {
       try { return await preco.tabela(String(cat || 'Runes')); } catch (e) { return { erro: e.message, itens: [] }; }
     });
     ipcMain.on('novidade-lida', fecharNovidade);
+    ipcMain.handle('atualizar-info', () => atuDados());
+    ipcMain.on('atualizar-agora', atualizarAgora);
+    ipcMain.on('atualizar-pagina', () => shell.openExternal(PAGINA));
+    ipcMain.on('fechar-programa', () => app.quit());
+    ipcMain.on('aceitar-termos', aceitarTermos);
+    ipcMain.on('ler-termos', () => shell.openExternal(TERMOS_EM));
     ipcMain.handle('teclas', listaTeclas);
     ipcMain.handle('trocar-tecla', (_e, id, nova) => trocarTecla(String(id || ''), String(nova || '')));
     ipcMain.on('fechar-teclas', () => { if (tecWin && !tecWin.isDestroyed()) tecWin.close(); });
@@ -1399,13 +1561,14 @@ function iniciar() {
       lerInicio();
       enviar('area');
       checarJogo();
-      win.showInactive();
+      if (preso()) verTrava(); else win.showInactive();
       if (arg('sair-em')) setTimeout(() => app.quit(), +arg('sair-em') * 1000);
       setInterval(lerNovo, 400);
       setInterval(checarJogo, 4000);
       vigiarClipboard();
       carregarLigas();
-      if (app.isPackaged) { setTimeout(verVersao, 20000); setInterval(verVersao, 3 * 3600000); }
+      if (!MODO_PRINT) depoisDeAtualizar();
+      if (VE_VERSAO) { primeiraVersao(); setInterval(verVersao, 3 * 3600000); }
       preco.carregarTroca().catch(() => {}); // já deixa os preços do poe.ninja prontos pro 1º Ctrl+C
     });
 
@@ -1431,6 +1594,7 @@ function iniciar() {
   // abrir de novo mostra a janela; "--sair" fecha o que está aberto
   app.on('second-instance', (_e, argv) => {
     if (argv.includes('--sair')) { app.quit(); return; }
+    if (preso()) { verTrava(); return; }
     if (win) { visivel = true; mostrarAte = Date.now() + 30000; aplicarVisibilidade(); montarMenu(); }
   });
   app.on('will-quit', () => {
