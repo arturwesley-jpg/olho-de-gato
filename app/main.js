@@ -286,7 +286,10 @@ function iniciar() {
     if (!win || win.isDestroyed() || MODO_PRINT) return;
     const mostrar = visivel && !preso() && (jogoAberto !== false || mover || Date.now() < mostrarAte);
     if (mostrar && !win.isVisible()) { win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); }
-    if (!mostrar && win.isVisible()) { win.hide(); if (!visivel) pararTudo(); }
+    // Linux/X11: win.hide() causa estado IsUnMapped e trava overlay; mantém visível e usa recolhido/altura.
+    if (process.platform !== 'linux') {
+      if (!mostrar && win.isVisible()) { win.hide(); if (!visivel) pararTudo(); }
+    }
   }
 
   function enviar(tipo) {
@@ -426,7 +429,10 @@ function iniciar() {
     if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `preco: Ctrl+C ${it ? `${it.raridade} ${it.nome}` : 'não é item'}\n`); } catch {}
     if (!it) return;
     mostrarAte = Math.max(mostrarAte, Date.now() + 30000);
+    visivel = true;
+    if (cfg.recolhido) { cfg.recolhido = false; salvarCfg(); }
     aplicarVisibilidade();
+    if (win && !win.isDestroyed()) win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: !!cfg.recolhido, folga: typeof folga === 'function' ? folga() : undefined });
     const itemCurto = { nome: it.nome, base: it.base, raridade: it.raridade, pilha: it.pilha };
     enviarPreco({ estado: 'buscando', item: itemCurto });
     // com o mouse numa casa do inventário: "…" em cima dela já (o Ctrl+C pegou), o preço entra quando chegar
@@ -440,6 +446,17 @@ function iniciar() {
   }
   // no Electron 45 o readText do clipboard pode devolver uma Promise: aceita os dois jeitos
   async function lerClipboard() {
+    try {
+      const t = await clipboard.readText();
+      if (typeof t === 'string' && t) return t;
+    } catch {}
+    // Linux/Wayland: Electron XWayland pode não ver clipboard Wayland; tenta wl-paste
+    if (process.platform === 'linux') {
+      try {
+        const { stdout } = await new Promise((ok, no) => execFile('wl-paste', [], { timeout: 800 }, (e, out) => e ? no(e) : ok({ stdout: out })));
+        if (typeof stdout === 'string' && stdout) return stdout;
+      } catch {}
+    }
     try { const t = await clipboard.readText(); return typeof t === 'string' ? t : ''; } catch { return null; }
   }
   // Ctrl+C no item: o app\clip.ps1 avisa CADA cópia pelo contador de cópias do Windows, sem abrir a área
@@ -1237,9 +1254,11 @@ function iniciar() {
   function alternarVisivel() {
     if (!win) return;
     if (preso()) { verTrava(); return; }
-    visivel = !visivel;
-    if (visivel) mostrarAte = Date.now() + 30000;
+    visivel = true;
+    cfg.recolhido = !cfg.recolhido; salvarCfg();
+    mostrarAte = Date.now() + 30000;
     aplicarVisibilidade();
+    mandarModo();
     montarMenu();
   }
 
@@ -1382,6 +1401,26 @@ function iniciar() {
     if (!MODO_PRINT) win.setIgnoreMouseEvents(true, { forward: true });
     win.loadFile(path.join(__dirname, 'index.html'), AMB.OLHO_DEBUG ? { search: 'debug=1' } : {});
 
+    // Linux/XWayland: forward:true não repassa mouse ao HTML; envia posição do cursor para o render decidir interatividade.
+    if (process.platform === 'linux' && !MODO_PRINT) {
+      let ultimoPoll = '';
+      setInterval(() => {
+        if (!win || win.isDestroyed() || !win.isVisible()) return;
+        try {
+          const b = win.getBounds(), c = screen.getCursorScreenPoint();
+          const z = win.webContents.getZoomFactor() || 1;
+          const msg = `${c.x},${c.y} b=${b.x},${b.y},${b.width}x${b.height} z=${z}`;
+          if (msg !== ultimoPoll) { ultimoPoll = msg; if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `poll ${msg}\n`); } catch {} }
+          if (typeof mover !== 'undefined' && mover) return;
+          if (c.x < b.x || c.y < b.y || c.x >= b.x + b.width || c.y >= b.y + b.height) {
+            win.webContents.send('mousepos', -1, -1);
+            return;
+          }
+          win.webContents.send('mousepos', (c.x - b.x) / z, (c.y - b.y) / z);
+        } catch (e) { if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `poll erro ${e.message}\n`); } catch {} }
+      }, 60);
+    }
+
     // a janela cresce com o conteúdo; se passar do fim da tela, sobe (sem mudar a âncora)
     ipcMain.on('altura', (_e, h, p) => {
       if (!isFinite(h)) return;
@@ -1433,7 +1472,8 @@ function iniciar() {
     // botões do painel: o mouse só "pega" no overlay em cima de um botão ou tarefa; no resto passa pro jogo
     ipcMain.on('interativo', (_e, v) => {
       if (!win || win.isDestroyed() || mover || MODO_PRINT) return;
-      if (v) win.setIgnoreMouseEvents(false); else win.setIgnoreMouseEvents(true, { forward: true });
+      if (v) { try { win.setFocusable(true); } catch {} win.setIgnoreMouseEvents(false); }
+      else { win.setIgnoreMouseEvents(true, { forward: true }); try { win.setFocusable(false); } catch {} }
     });
     // janela dos preços do inventário: o mouse em cima do botão da busca detalhada ou da caixinha dela
     ipcMain.on('inv-interativo', (_e, v) => {
