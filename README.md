@@ -27,7 +27,7 @@
 
 ### Preço do item com Ctrl+C
 
-Passe o mouse em cima do item, no jogo, e aperte **Ctrl+C**. O preço aparece do lado do olho e em cima do item no inventário. O botãozinho ao lado do preço abre a busca detalhada: você escolhe quais mods contam e o quanto eles precisam ser parecidos com os seus.
+Passe o mouse em cima do item, no jogo, e aperte **Ctrl+C**. O preço aparece do lado do olho e em cima do item no inventário. A busca procura itens com pelo menos 90% do valor de cada mod do seu. O botãozinho ao lado do preço abre a busca detalhada: você escolhe quais mods contam e muda a porcentagem na barrinha.
 
 <p align="center">
   <img src="imagens/aviso-preco.png" alt="Aviso de preço ao lado do olho" width="380">
@@ -40,13 +40,17 @@ Passe o mouse em cima do item, no jogo, e aperte **Ctrl+C**. O preço aparece do
 
 Na lista de recompensas da **Expedição**, aperte **Ctrl+Shift+E** e cada linha ganha o preço do lado. A que vale mais fica dourada. Com o inventário aberto, o mesmo atalho mostra o preço das moedas, runas e outros itens de pilha.
 
+Na janela de recompensas do **Ritual**, ele mostra o preço dos ômens e das moedas em cima de cada um. Arma, armadura e anel não têm preço pelo desenho: nesses, use o Ctrl+C. O Ritual foi testado em telas 16:9 (1920x1080 e parecidas); em tela ultrawide ele tenta achar a janela, mas eu não tive como conferir.
+
+Cada aperto lê a tela uma vez. Rolou a lista ou mudou alguma coisa na janela? Aperte de novo. Os preços saem da tela sozinhos depois de alguns segundos.
+
 <p align="center">
   <img src="imagens/expedicao.png" alt="Preço ao lado de cada linha da Expedição" width="470">
 </p>
 
 ### Guia dos Atos
 
-Ele percebe em que área você entrou e mostra as tarefas na ordem, o caminho, como o chefe ataca e as recompensas que são permanentes. Clique numa tarefa para marcar como feita.
+Ele percebe em que área você entrou e mostra as tarefas na ordem, o caminho, como o chefe ataca e as recompensas que são permanentes. Clique numa tarefa para marcar como feita, ou aperte **Ctrl+Shift+Q** com a lista de missões à vista para ele marcar as que já foram.
 
 <p align="center">
   <img src="imagens/atos.png" alt="Guia da área com tarefas, caminho e chefe" width="400">
@@ -54,10 +58,13 @@ Ele percebe em que área você entrou e mostra as tarefas na ordem, o caminho, c
 
 ## Atalhos
 
+Quer outras teclas? Clique no botão do teclado, no alto do painel, ou com o botão direito no olho perto do relógio › **Trocar as teclas de atalho**. Só o Ctrl+C não muda, porque é do próprio jogo.
+
 | Atalho | O que faz |
 |---|---|
 | **Ctrl+C** em cima do item | Mostra o preço |
-| **Ctrl+Shift+E** | Preços na lista da Expedição ou no inventário aberto |
+| **Ctrl+Shift+E** | Preços na lista da Expedição, na janela do Ritual ou no inventário aberto |
+| **Ctrl+Shift+Q** | Lê as missões na tela e atualiza o guia |
 | **Ctrl+Shift+O** | Esconde ou mostra |
 | **Ctrl+Shift+M** | Solta para mover e trava de novo |
 | **Ctrl+Shift+C** | Modo compacto |
@@ -69,7 +76,7 @@ O resto fica no menu: botão direito no olho, perto do relógio do Windows. Lá 
 
 - Windows 10 ou 11, de 64 bits.
 - Path of Exile 2 em **Windowed Fullscreen** ou em janela.
-- Jogo em **inglês** ou **português**. A leitura automática das missões na tela só funciona com o jogo em inglês; em português, marque as tarefas com um clique.
+- Jogo em **inglês** ou **português**. A leitura das missões na tela (Ctrl+Shift+Q) só funciona com o jogo em inglês; em português, marque as tarefas com um clique.
 - Internet, para buscar os preços.
 
 ## É seguro?
@@ -78,7 +85,15 @@ O código inteiro está nesta página, para quem quiser conferir.
 
 **Ele usa:** o arquivo de registro do jogo (`Client.txt`, para saber em que área você está), o texto do item que você copia com Ctrl+C e a imagem da tela do jogo, lida pelo próprio Windows, no seu computador.
 
-**Ele não faz:** não lê a memória do jogo, não aperta tecla nem clica por você, não pede login, senha ou cookie, e não manda nada sobre você para o autor. Pela internet, só conversa com o site oficial do Path of Exile, com o poe.ninja (preços) e com o GitHub (para avisar de versão nova).
+**Ele não faz:** não altera o jogo nem os arquivos dele, não lê a memória do jogo, não aperta tecla nem clica por você, não pede login, senha ou cookie, e não manda nada sobre você para o autor. Pela internet, só conversa com o site oficial do Path of Exile, com o poe.ninja (preços) e com o GitHub (para avisar de versão nova).
+
+### E a regra da GGG?
+
+A [política da GGG para programas de terceiros](https://www.pathofexile.com/developer/docs) diz que a tela e a área de transferência só podem ser lidas **uma vez por tecla apertada**. A partir da versão 1.1.0, é assim que o Olho de Gato funciona: Ctrl+C, Ctrl+Shift+E e Ctrl+Shift+Q fazem uma leitura cada, segurar a tecla conta como um aperto só, e ele não lê a tela sozinho em nenhum momento.
+
+A versão 1.0 lia a tela várias vezes seguidas, o que não seguia essa regra. **Se você ainda usa a 1.0, atualize.**
+
+A GGG não aprova nem recomenda nenhum programa de terceiros, e este não tem ligação com ela. Por isso ninguém pode prometer risco zero: o que dá para fazer é seguir a regra publicada sobre leitura, e é o que esta versão faz. A busca de preço usa os mesmos endereços do site de trade que os outros programas de preço usam; a GGG não oferece um endereço oficial para isso no PoE 2.
 
 Os preços são uma estimativa pelo que está à venda. Antes de vender algo caro, confira no site de trade.
 

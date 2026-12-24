@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { lerPng } = require('./png.js');
 
-const UA = 'OlhoDeGato/1.0 (overlay de preços do PoE2)';
+const UA = `OlhoDeGato/${require('../package.json').version} (+https://github.com/lbfpalmieri/olho-de-gato)`; // sem acento: com o "ç" o site do trade recusava (403) e o inventário ficava sem ícones
 const STATIC = 'https://www.pathofexile.com/api/trade2/data/static';
 const CDN = 'https://web.poecdn.com';
 const N = 16; // cada casa vira uma miniatura N x N pra comparar
@@ -17,6 +17,18 @@ const N = 16; // cada casa vira uma miniatura N x N pra comparar
 function grade(W, H) {
   const s = (H * 52.68) / 1080;
   return { x: W - (H * 649) / 1080, y: (H * 590) / 1080, s, colunas: 12, linhas: 5 };
+}
+
+// Grade da janela de recompensas do Ritual (FAVOURS), 12 x 10, com a casa do mesmo tamanho. Medida em 23/12/2026 em 8
+// telas de verdade (1920x1080 e 1280x720): a primeira casa em (306, 266). Em 16:9 é sempre esse lugar. Em tela mais larga
+// não deu pra medir: tenta presa à esquerda, ao meio e à direita, e vale a que tiver a grade desenhada na foto.
+function gradesRitual(W, H) {
+  const k = H / 1080, s = 52.68 * k, out = [];
+  for (const x of [306.3 * k, W / 2 - 653.7 * k, W - 1613.7 * k]) {
+    if (x < 0 || x + 12 * s > W || out.some((g) => Math.abs(g.x - x) < 2)) continue;
+    out.push({ nome: 'ritual', x, y: 266.1 * k, s, colunas: 12, linhas: 10 });
+  }
+  return out;
 }
 
 // miniatura N x N da casa (x, y, lado s) de uma imagem RGBA { w, h, px }: média de cada pedaço
@@ -73,6 +85,31 @@ function distancia(tela, icone, corte = N) {
   return Math.sqrt(soma / m / 3);
 }
 
+// No Ritual, a recompensa que o tributo não paga aparece CINZA. Aí não dá pra comparar a cor: compara só a luz, com o
+// ganho livre (o jogo escurece bastante). Medido: casa cinza dá até 1,8 de "cor"; colorida, 8 ou mais.
+const luz = (a, o) => 0.299 * a[o] + 0.587 * a[o + 1] + 0.114 * a[o + 2];
+function ehCinza(tela) {
+  let soma = 0, n = 0;
+  for (let k = 0; k < N * N; k++) { const o = k * 4; if (luz(tela, o) < 35) continue; soma += Math.abs(tela[o] - tela[o + 1]); n++; }
+  return n > 0 && soma / n < 4;
+}
+function distanciaCinza(tela, icone) {
+  let st = 0, si = 0;
+  const usa = [];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const o = (j * N + i) * 4;
+    if (icone[o + 3] < 0.8 || ignorar(i, j)) continue;
+    usa.push(o); st += luz(tela, o); si += luz(icone, o);
+  }
+  if (!si || !st || usa.length < N * N * 0.15) return Infinity;
+  const ganho = st / si;
+  const erros = usa.map((o) => ((luz(tela, o) - luz(icone, o) * ganho) / ganho) ** 2).sort((a, b) => a - b);
+  const m = Math.max(1, Math.floor(erros.length * 0.85));
+  let soma = 0;
+  for (let k = 0; k < m; k++) soma += erros[k];
+  return Math.sqrt(soma / m);
+}
+
 // O inventário está aberto? As linhas finas da grade (mais claras que o fundo das casas) aparecem nas bordas das
 // casas. Devolve a fração dos pedaços de borda que têm a linha (inventário aberto: ~0,5 ou mais; fechado: perto de 0).
 function linhasDaGrade(img, ox = 0, oy = 0) {
@@ -120,6 +157,14 @@ function gradeVisivel(img, g, ox = 0, oy = 0, so) {
 // mods do item tapa as fileiras de cima, mas nunca a de baixo.
 function inventarioAberto(img, g, ox = 0, oy = 0) {
   return gradeVisivel(img, g, ox, oy) >= 0.3 || gradeVisivel(img, g, ox, oy, 'baixo') >= 0.5;
+}
+
+// Qual das grades possíveis do Ritual está na foto? null = a janela não está aberta. (Medido: aberta 0,68 a 0,92, mesmo
+// com a caixa de mods em cima; fechada, 0,05.)
+function acharRitual(img, grades, ox = 0, oy = 0) {
+  let achou = null, v = 0;
+  for (const g of grades || []) { const t = gradeVisivel(img, g, ox, oy); if (t > v) { v = t; achou = g; } }
+  return v >= 0.45 ? achou : null;
 }
 
 // tipos (do site de trade) que não empilham: não têm número no canto
@@ -341,34 +386,40 @@ function criar(opcoes = {}) {
     const lista = await carregar();
     const achados = [];
     const continua = linhasDaGrade(img, ox, oy);
+    const ritual = g.nome === 'ritual', pre = g.nome ? `${g.nome}:` : ''; // cada janela com a memória dela
     for (let lin = 0; lin < g.linhas; lin++) {
       for (let col = 0; col < g.colunas; col++) {
-        const chave = `${col},${lin}`;
+        const chave = `${col},${lin}`, noMemo = pre + chave;
         const corte = opc.semBaixo && opc.semBaixo.has(chave) ? 11 : N;
         const x = g.x + col * g.s - ox, y = g.y + lin * g.s - oy;
         const tela = miniatura(img, x + 1, y + 1, g.s - 2);
         // sem desenho: vazia de verdade (bordas da grade à vista) ou tapada (caixa de mods de outro item por cima)
-        if (vazia(tela, corte)) { memo.delete(chave); if (bordasDaCasa(continua, g, col, lin) >= 2) { if (opc.vazias) opc.vazias.add(chave); } else if (opc.tapadas) opc.tapadas.add(chave); continue; }
+        if (vazia(tela, corte)) { memo.delete(noMemo); if (bordasDaCasa(continua, g, col, lin) >= 2) { if (opc.vazias) opc.vazias.add(chave); } else if (opc.tapadas) opc.tapadas.add(chave); continue; }
         let melhor = null, d1 = Infinity, d2 = Infinity;
-        const m = memo.get(chave);
-        if (m && diferenca(m.tela, tela, corte) < 4) ({ melhor, d1, d2 } = m);
+        const cinza = ritual && ehCinza(tela);
+        const m = memo.get(noMemo);
+        if (m && m.cinza === cinza && diferenca(m.tela, tela, corte) < 4) ({ melhor, d1, d2 } = m);
         else {
           for (const ic of lista) {
-            const d = distancia(tela, ic.sig, corte);
+            const d = cinza ? distanciaCinza(tela, ic.sig) : distancia(tela, ic.sig, corte);
             if (d < d1) { d2 = d1; d1 = d; melhor = ic; } else if (d < d2) d2 = d;
           }
-          memo.set(chave, { tela, melhor, d1, d2 });
+          memo.set(noMemo, { tela, cinza, melhor, d1, d2 });
         }
         if (!melhor) continue;
         const numero = brancoNoCanto(img, x, y, g.s) >= 0.03;
         const razao = d2 / Math.max(1, d1);
         let motivo = '';
-        if (d1 > 22) motivo = 'pouco parecido';
+        // ômen do Ritual: numa foto menor o "1" do canto some; vale sem número, com regra mais dura
+        const omen = ritual && melhor.cat === 'Ritual';
+        if (cinza) motivo = d1 > 9 || razao < 1.35 ? 'cinza e pouco parecido' : !numero && !omen ? 'sem número de pilha' : '';
+        else if (omen && !numero) motivo = d1 > 13 || razao < 1.5 ? 'sem número e pouco parecido' : '';
+        else if (d1 > 22) motivo = 'pouco parecido';
         else if (razao < 1.3) motivo = 'parece com mais de um';
         else if (!numero && !NAO_EMPILHA.has(melhor.cat)) motivo = 'sem número de pilha';
         else if (!numero && (d1 > 14 || razao < 1.4)) motivo = 'sem número e pouco parecido';
         if (motivo && !debug) continue;
-        achados.push({ col, lin, chave, nomes: melhor.nomes, cat: melhor.cat, dist: Math.round(d1), segundo: Math.round(d2), numero, motivo, x: g.x + col * g.s, y: g.y + lin * g.s, s: g.s });
+        achados.push({ col, lin, chave, nomes: melhor.nomes, cat: melhor.cat, dist: Math.round(d1), segundo: Math.round(d2), numero, cinza, motivo, x: g.x + col * g.s, y: g.y + lin * g.s, s: g.s });
       }
     }
     return achados;
@@ -380,14 +431,14 @@ function criar(opcoes = {}) {
   // Devolve { aberto, itens, vazias }: vazias = casas vazias ("col,lin").
   const qtdMemo = new Map(); // casa → { sig, qtd }: o número só é lido de novo quando muda
   async function lerInventario({ img, g, ox = 0, oy = 0, lerTexto, precos, semBaixo }) {
-    const aberto = gradeVisivel(img, g, ox, oy);
-    if (!inventarioAberto(img, g, ox, oy)) return { aberto: false, nota: aberto, itens: [], vazias: new Set() };
+    const aberto = gradeVisivel(img, g, ox, oy), pre = g.nome ? `${g.nome}:` : '';
+    if (!(g.nome === 'ritual' ? aberto >= 0.45 : inventarioAberto(img, g, ox, oy))) return { aberto: false, nota: aberto, itens: [], vazias: new Set() };
     const vazias = new Set();
     const casas = await lerCasas(img, g, ox, oy, false, { semBaixo, vazias });
     for (const c of casas) {
       if (!c.numero) continue;
       c.sig = assinaturaNumero(img, c.x - ox, c.y - oy, c.s);
-      const q = qtdMemo.get(c.chave);
+      const q = qtdMemo.get(pre + c.chave);
       if (q && q.sig === c.sig && q.qtd) c.qtd = q.qtd;
     }
     const comNumero = casas.filter((c) => c.numero && !c.qtd);
@@ -408,10 +459,10 @@ function criar(opcoes = {}) {
       }
       comNumero.forEach((c, i) => {
         if (!qtds[i] && !votos[i].size && m.uns && m.uns[i]) qtds[i] = 1; // o "1" sozinho
-        c.qtd = qtds[i]; if (qtds[i]) qtdMemo.set(c.chave, { sig: c.sig, qtd: qtds[i] });
+        c.qtd = qtds[i]; if (qtds[i]) qtdMemo.set(pre + c.chave, { sig: c.sig, qtd: qtds[i] });
       });
     }
-    for (const k of [...qtdMemo.keys()]) if (vazias.has(k)) qtdMemo.delete(k);
+    for (const k of vazias) qtdMemo.delete(pre + k);
     const itens = precos ? await precos.precosDasCasas(casas) : casas;
     return { aberto: true, nota: aberto, casas: casas.length, itens, vazias };
   }
@@ -419,4 +470,4 @@ function criar(opcoes = {}) {
   return { carregar, lerCasas, lerInventario, grade };
 }
 
-module.exports = { criar, grade, gradeVisivel, bordasDaCasa, linhasDaGrade, inventarioAberto, montarNumeros, numerosLidos, miniatura, distancia, N };
+module.exports = { criar, grade, gradesRitual, acharRitual, gradeVisivel, bordasDaCasa, linhasDaGrade, inventarioAberto, montarNumeros, numerosLidos, miniatura, distancia, N };

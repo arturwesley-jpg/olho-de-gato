@@ -1,10 +1,13 @@
 ﻿# Olho de gato: lê o texto do painel de missões que o jogo mostra na tela (OCR do próprio Windows).
 # Só olha os pixels da tela, como um print. Não lê a memória do jogo, não aperta tecla e não clica.
 # Protocolo: uma linha por pedido no stdin, uma linha JSON por resposta no stdout.
-#   tela X Y L A [mx my ml ma]   -> fotografa a região X,Y,L,A da tela (pinta de preto a região m*, a do próprio overlay)
-#   zoom X Y L A                 -> região pequena lida com 4x de aumento (ex.: a quantidade "3x" de uma linha)
-#   arq CAMINHO X Y L A [esc]    -> mesma coisa, mas num PNG (pra teste); esc = aumento (2 ou 4)
-#   foto X Y L A CAMINHO         -> só grava os pixels da região (BGRA cru) no CAMINHO, sem ler texto
+#   captura X Y L A [mx my ml ma] -> a ÚNICA foto da tela: guarda a imagem na memória (pinta de preto a região m*, a do
+#                                   próprio overlay). O main.js só pede uma captura por tecla apertada (regra da GGG).
+#   tela X Y L A                 -> lê o texto da região, DA FOTO guardada (não olha a tela de novo)
+#   zoom X Y L A                 -> região pequena da foto, lida com 4x de aumento (ex.: a quantidade "3x" de uma linha)
+#   foto X Y L A CAMINHO         -> só grava os pixels da região da foto (BGRA cru) no CAMINHO, sem ler texto
+#   soltar                       -> joga a foto fora
+#   arq CAMINHO X Y L A [esc]    -> lê a região de um PNG (pra teste); esc = aumento (2 ou 4)
 #   cru CAMINHO L A ESC          -> lê o texto de uma imagem BGRA crua de L x A (montada pelo Node)
 # CAMINHO vai em base64 (UTF-8): a pasta do usuário pode ter espaço ou acento.
 # X Y L A são pixels de verdade da tela, mesmo com o Windows em 125% ou 150%.
@@ -128,6 +131,7 @@ function LerCru([string]$arq, [int]$w, [int]$h) {
 function Responder($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 6)); [Console]::Out.Flush() }
 
 Responder @{ pronto = $true; idioma = $idioma; pixels = $pixels }
+$quadro = $null; $qx = 0; $qy = 0 # a foto da tela e o canto dela
 while ($true) {
   $linha = [Console]::In.ReadLine()
   if ($null -eq $linha -or $linha -eq 'sair') { break }
@@ -150,15 +154,33 @@ while ($true) {
       Responder @{ ok = $true; fg = $true; linhas = $lin }
       continue
     }
-    if (-not [OlhoJanela]::Jogo()) { Responder @{ ok = $true; fg = $false; linhas = @() }; continue }
+    if ($p[0] -eq 'soltar') {
+      if ($quadro) { $quadro.Dispose(); $quadro = $null }
+      Responder @{ ok = $true; fg = $true }
+      continue
+    }
     $x = [int]$p[1]; $y = [int]$p[2]; $w = [int]$p[3]; $h = [int]$p[4]
+    if ($p[0] -eq 'captura') {
+      if ($quadro) { $quadro.Dispose(); $quadro = $null }
+      if (-not [OlhoJanela]::Jogo()) { Responder @{ ok = $true; fg = $false }; continue }
+      $bmp = New-Object System.Drawing.Bitmap $w, $h
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+      if ($p.Count -ge 9) {
+        # o próprio overlay pode estar em cima da região: pinta de preto pra não ler o texto dele
+        $g.FillRectangle([System.Drawing.Brushes]::Black, ([int]$p[5] - $x), ([int]$p[6] - $y), [int]$p[7], [int]$p[8])
+      }
+      $g.Dispose()
+      $quadro = $bmp; $qx = $x; $qy = $y
+      Responder @{ ok = $true; fg = $true; w = $w; h = $h }
+      continue
+    }
+    if (-not $quadro) { Responder @{ ok = $false; erro = 'sem captura' }; continue }
+    # daqui pra baixo só recorta a foto guardada
     $bmp = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
-    if ($p.Count -ge 9) {
-      # o próprio overlay pode estar em cima da região: pinta de preto pra não ler o texto dele
-      $g.FillRectangle([System.Drawing.Brushes]::Black, ([int]$p[5] - $x), ([int]$p[6] - $y), [int]$p[7], [int]$p[8])
-    }
+    $g.InterpolationMode = 'NearestNeighbor'; $g.PixelOffsetMode = 'Half'
+    $g.DrawImage($quadro, (New-Object System.Drawing.Rectangle ($qx - $x), ($qy - $y), $quadro.Width, $quadro.Height))
     $g.Dispose()
     if ($p[0] -eq 'foto') {
       # foto X Y L A CAMINHO: só guarda os pixels (o Node reconhece os ícones do inventário), sem ler texto

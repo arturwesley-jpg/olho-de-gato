@@ -6,7 +6,7 @@
 # Não lê a memória do jogo: só o título, o tamanho da janela e a pasta do programa (o que o Gerenciador de Tarefas mostra).
 # Saída, uma linha por aviso:
 #   pronto <n>
-#   copia <n> jogo|outro         alguma coisa foi copiada, com o PoE2 na frente ou não
+#   copia <n> jogo|outro         alguma coisa foi copiada: pelo PoE2, com ele na frente (jogo), ou não (outro)
 #   frente jogo|outro            o PoE2 veio pra frente ou saiu
 #   janela <x> <y> <l> <a>       onde o jogo desenha, em pixels de verdade da tela
 #   exe <caminho>                a pasta do jogo (pra achar o Client.txt)
@@ -24,6 +24,7 @@ public static class OlhoClip {
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
   [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
@@ -50,6 +51,14 @@ public static class OlhoClip {
     if (!t.StartsWith("Path of Exile")) return false;
     string e = Exe(h);
     return Path.GetFileName(e).StartsWith("PathOfExile", StringComparison.OrdinalIgnoreCase) && e.IndexOf("Path of Exile 2", StringComparison.OrdinalIgnoreCase) >= 0;
+  }
+  // quem copiou foi o jogo? Outro programa que copia sozinho com o jogo na frente (ditado por voz, gerenciador de cópias)
+  // não conta: o jogo só copia quando você aperta Ctrl+C. Sem dono informado pelo Windows, vale a janela da frente.
+  public static bool CopiaDe(IntPtr h) {
+    IntPtr d = GetClipboardOwner();
+    if (d == IntPtr.Zero) return true;
+    uint a, b; GetWindowThreadProcessId(d, out a); GetWindowThreadProcessId(h, out b);
+    return a == 0 || a == b;
   }
   public static string Area(IntPtr h) {
     RECT r; POINT p = new POINT();
@@ -79,7 +88,11 @@ while ($true) {
     if ($f -ne $frente) { $frente = $f; Dizer "frente $f" }
   }
   $n = [OlhoClip]::GetClipboardSequenceNumber()
-  if ($n -ne $ultimo) { $ultimo = $n; Dizer "copia $n $frente" }
+  if ($n -ne $ultimo) {
+    $ultimo = $n
+    $de = if ($frente -eq 'jogo' -and [OlhoClip]::CopiaDe($h)) { 'jogo' } else { 'outro' }
+    Dizer "copia $n $de"
+  }
   # a cada ~5 s: o programa que abriu este ainda existe? Senão, sai (não fica sobrando)
   if ($Pai -gt 0 -and ++$volta -ge 50) {
     $volta = 0

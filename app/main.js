@@ -10,6 +10,7 @@ const path = require('path');
 const { execFile, spawn } = require('child_process');
 const precoMod = require('./preco.js');
 const invMod = require('./inventario.js');
+const teclas = require('./teclas.js');
 const os = require('os');
 
 const RAIZ = path.join(__dirname, '..');
@@ -254,7 +255,12 @@ function iniciar() {
       if (on !== jogoAberto) {
         jogoAberto = on; estado.jogo = on; enviar('jogo');
         if (tray) tray.setToolTip(on ? 'Olho de Gato (PoE2)' : 'Olho de Gato: esperando o PoE2 abrir');
-        if (!on) { pararSeguir(); esconderRotulos(); pararInv(); }
+        if (on) {
+          ocrIniciar(); // só abre o leitor (sem olhar a tela), pra responder rápido quando você apertar a tecla
+          // e já baixa os desenhos das moedas e runas: sem isso, o primeiro Ctrl+Shift+E no inventário demorava uns 5 s
+          if (!MODO_PRINT && cfg.precos !== false) try { trabalhador().postMessage({ tipo: 'carregar' }); } catch {}
+        }
+        else { pararTudo(); ocrParar(); }
       }
       aplicarVisibilidade();
     });
@@ -267,20 +273,22 @@ function iniciar() {
     if (!win || win.isDestroyed() || MODO_PRINT) return;
     const mostrar = visivel && (jogoAberto !== false || mover || Date.now() < mostrarAte);
     if (mostrar && !win.isVisible()) { win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); }
-    if (!mostrar && win.isVisible()) { win.hide(); if (!visivel) { pararSeguir(); esconderRotulos(); pararInv(); } }
+    if (!mostrar && win.isVisible()) { win.hide(); if (!visivel) pararTudo(); }
   }
 
   function enviar(tipo) {
     if (win && !win.isDestroyed()) win.webContents.send('estado', { tipo, ...estado });
   }
 
-  // ---------- ler o painel de missões da tela (OCR do Windows) ----------
-  // A cada 2,5 s, com o jogo aberto e em primeiro plano, fotografa o canto direito da tela, onde o PoE2
-  // mostra as missões (embaixo do minimapa; e o painel "Quests" quando o mapa do mundo está aberto),
-  // e manda o texto pra tela do overlay, que confere com os passos das missões do ato.
-  // filaOcr: o que cada pedido era ('missoes' = painel de missões, 'precos' = botão "Ler os preços da tela"),
-  // na ordem em que foram pedidos (o leitor responde uma linha por pedido, na mesma ordem)
-  let ocr = null, ocrPronto = false, ocrOcupado = false, ocrFalhas = 0, ocrDesde = 0, filaOcr = [], semLeitor = false;
+  // ---------- ler a tela: SÓ quando você aperta a tecla ----------
+  // Regra da GGG (pathofexile.com/developer/docs, "Third-Party Policy", lida em 23/12/2026): "Reading from the screen or
+  // clipboard may only be performed once per manual key press". Então, neste programa:
+  //   - uma tecla apertada = UMA foto da tela (fotografar), e tudo o que se lê sai daquela foto;
+  //   - nada pode fotografar a tela por tempo, nem tentar de novo sozinho. Pra ler outra vez, aperte a tecla outra vez.
+  // Quem fotografa é só o pedido "captura" do ocr.ps1, e só fotografar() manda esse pedido. Só há duas teclas que chamam:
+  // Ctrl+Shift+E (preços) e Ctrl+Shift+Q (missões). teste\regra-teste.js confere isso no código e no leitor.
+  // filaOcr: quem espera cada resposta, na ordem dos pedidos (o leitor responde uma linha por pedido, na mesma ordem)
+  let ocr = null, ocrPronto = false, filaOcr = [], semLeitor = false;
   const SEM_LEITOR = 'O Windows deste PC está sem o leitor de texto. Em Configurações › Hora e idioma › Idioma e região, adicione o idioma English (United States).';
   let avisouLeitor = false;
   function avisar(msg, ms) { if (win && !win.isDestroyed()) win.webContents.send('aviso', msg, ms); }
@@ -294,15 +302,17 @@ function iniciar() {
       avisar('Busca aberta no navegador. Se não apareceu, ela está atrás do jogo: Alt+Tab.', 5000);
     } catch { avisar('O Windows não conseguiu abrir o navegador.', 8000); }
   }
-  function ocrLigado() { return cfg.ocr !== false && !MODO_PRINT && process.platform === 'win32'; }
-  function ocrIniciar(forcar) {
-    if (ocr || (!ocrLigado() && !forcar) || ocrFalhas > 5 || MODO_PRINT) return;
+  const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  function ocrIniciar() {
+    if (ocr || MODO_PRINT || process.platform !== 'win32') return;
+    let o;
     try {
-      ocr = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ocr.ps1')], { windowsHide: true });
-    } catch { ocr = null; ocrFalhas++; return; }
-    ocrPronto = false; ocrOcupado = false; ocrDesde = Date.now(); filaOcr = [];
+      o = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ocr.ps1')], { windowsHide: true });
+    } catch { return; }
+    ocr = o; ocrPronto = false; filaOcr = [];
     let buf = '';
-    ocr.stdout.on('data', (d) => {
+    o.stdout.on('data', (d) => {
+      if (ocr !== o) return;
       buf += d.toString('utf8');
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
@@ -315,21 +325,53 @@ function iniciar() {
           if (semLeitor && !avisouLeitor) { avisouLeitor = true; avisar(SEM_LEITOR); }
           continue;
         }
-        ocrOcupado = false;
-        const tipo = filaOcr.shift() || 'missoes';
-        const linhas = j.ok ? [].concat(j.linhas || []).filter((x) => x && x.t) : [];
-        if (typeof tipo === 'function') { tipo(j, linhas); continue; } // leitura de perto (ocrZoom)
-        if (tipo === 'precos') { telaLida(j, linhas); continue; }
-        if (j.ok && j.fg && win && !win.isDestroyed()) win.webContents.send('ocr', { linhas, escala: escalaDe(jogoPx()) });
+        const f = filaOcr.shift();
+        if (f) f(j, j.ok ? [].concat(j.linhas || []).filter((x) => x && x.t) : []);
       }
     });
-    ocr.stderr.on('data', () => {});
-    ocr.on('exit', () => {
-      ocr = null; ocrPronto = false; ocrOcupado = false; ocrFalhas++;
-      const fila = filaOcr; filaOcr = [];
-      for (const f of fila) if (typeof f === 'function') f({ ok: false }, []);
-      if (fila.includes('precos')) telaLida({ ok: false }, []);
+    o.stderr.on('data', () => {});
+    o.stdin.on('error', () => {});
+    o.on('error', () => {});
+    o.on('exit', () => { if (ocr === o) { ocr = null; ocrPronto = false; soltarFila(); } });
+  }
+  function soltarFila() { const fila = filaOcr; filaOcr = []; for (const f of fila) f({ ok: false }, []); }
+  function ocrParar() {
+    if (!ocr) return;
+    const o = ocr; ocr = null; ocrPronto = false;
+    soltarFila();
+    try { o.stdin.write('sair\n'); } catch {}
+    setTimeout(() => { try { o.kill(); } catch {} }, 1500);
+  }
+  // um pedido ao leitor; devolve a resposta dele com as linhas lidas ({ ok: false } se falhar ou demorar)
+  function pedirOcr(pedido, ms = 8000) {
+    return new Promise((res) => {
+      if (!ocr || !ocrPronto) { res({ ok: false, linhas: [] }); return; }
+      const t = setTimeout(() => res({ ok: false, linhas: [] }), ms);
+      const f = (j, linhas) => { clearTimeout(t); res({ ...j, linhas }); };
+      filaOcr.push(f);
+      try { ocr.stdin.write(`${pedido}\n`); } catch { filaOcr = filaOcr.filter((x) => x !== f); f({ ok: false }, []); }
     });
+  }
+  // A ÚNICA foto da tela, uma por tecla apertada. O painel do overlay sai pintado de preto (pra não ler o texto dele).
+  // Devolve { J } (a área do jogo) ou { erro }.
+  let fotos = 0;
+  async function fotografar(tecla) {
+    ocrIniciar();
+    const ini = Date.now();
+    while (ocr && !ocrPronto && Date.now() - ini < 9000) await dormir(100);
+    if (!ocr || !ocrPronto) return { erro: 'o leitor de tela do Windows não abriu: aperte de novo' };
+    if (novRelogio) fecharNovidade(); // o recado da atualização não pode sair na foto
+    // os avisos do olho saem da frente antes da foto (um deles tapava as primeiras linhas da lista)
+    const avisosFora = (sim) => { if (win && !win.isDestroyed()) win.webContents.send('foto', sim); };
+    avisosFora(true);
+    await dormir(180);
+    const J = jogoPx(), b = tapar(true);
+    const r = await pedirOcr(`captura ${J.x} ${J.y} ${J.width} ${J.height}${b ? ` ${b.x} ${b.y} ${b.width} ${b.height}` : ''}`);
+    avisosFora(false);
+    if (!r.ok) return { erro: 'não consegui ler a tela agora: aperte de novo' };
+    if (!r.fg) return { erro: 'deixe o jogo na frente (clique nele) e aperte de novo' };
+    fotos++; dbg2(`captura ${fotos}: ${tecla}`);
+    return { J };
   }
   // as posições lidas vêm em pixels da tela; as contas da lista são em pixels da área do jogo
   function noJogo(linhas, J) {
@@ -337,54 +379,39 @@ function iniciar() {
     const m = (l) => ({ ...l, x: l.x - J.x, y: l.y - J.y, r: l.r - J.x, b: l.b - J.y });
     return linhas.map((l) => ({ ...m(l), ws: [].concat(l.ws || []).map(m) }));
   }
-  // lê um pedaço pequeno da área do jogo com 4x de aumento (ex.: o "3x" colado no ícone da Expedição); null se falhar
-  function ocrZoom(c) {
-    const J = jogoPx();
+  // lê um pedaço pequeno da foto com 4x de aumento (ex.: o "3x" colado no ícone da Expedição); null se falhar
+  async function ocrZoom(c, J) {
     const x = Math.max(0, Math.round(c.x)), y = Math.max(0, Math.round(c.y));
-    return new Promise((res) => {
-      if (!ocr || !ocrPronto) { res(null); return; }
-      const t = setTimeout(() => res(null), 8000);
-      ocrOcupado = true; ocrDesde = Date.now();
-      filaOcr.push((j, linhas) => { clearTimeout(t); res(j && j.ok && j.fg ? noJogo(linhas, J) : null); });
-      try { ocr.stdin.write(`zoom ${J.x + x} ${J.y + y} ${Math.round(c.w)} ${Math.round(c.h)}\n`); } catch { clearTimeout(t); ocrOcupado = false; filaOcr.pop(); res(null); }
-    });
+    const r = await pedirOcr(`zoom ${J.x + x} ${J.y + y} ${Math.round(c.w)} ${Math.round(c.h)}`);
+    return r.ok ? noJogo(r.linhas, J) : null;
   }
-  // parar de propósito (jogo fechou) não conta como falha
-  function ocrParar() {
-    if (!ocr) return;
-    const o = ocr; ocr = null; ocrPronto = false; ocrOcupado = false;
-    const fila = filaOcr; filaOcr = [];
-    for (const f of fila) if (typeof f === 'function') f({ ok: false }, []);
-    o.removeAllListeners('exit');
-    try { o.stdin.write('sair\n'); } catch {}
-    setTimeout(() => { try { o.kill(); } catch {} }, 1500);
-  }
-  function ocrPedir() {
-    if (!ocrLigado() || !jogoAberto) { if (!jogoAberto) ocrParar(); return; }
-    if (!ocr) { ocrIniciar(); return; }
-    if (!ocrPronto || semLeitor) return;
-    if (ocrOcupado && Date.now() - ocrDesde < 15000) return;
-    // o painel de missões fica preso no canto direito, com o tamanho pela altura da tela (vale também em monitor largo)
-    const J = jogoPx();
-    const w = Math.min(J.width, Math.round(J.height * 0.5333)), x = J.x + J.width - w;
-    const y = J.y + Math.round(J.height * 0.07), h = Math.round(J.height * 0.68);
-    let pedido = `tela ${x} ${y} ${Math.round(w * 0.983)} ${h}`;
-    const b = tapar(false);
-    if (b && b.x < x + w && b.x + b.width > x && b.y < y + h && b.y + b.height > y) pedido += ` ${b.x} ${b.y} ${b.width} ${b.height}`;
-    ocrOcupado = true; ocrDesde = Date.now();
-    filaOcr.push('missoes');
-    try { ocr.stdin.write(pedido + '\n'); } catch { ocrOcupado = false; filaOcr.pop(); }
+
+  // Ctrl+Shift+Q: lê o painel de missões (embaixo do minimapa, ou o "Quests" do mapa do mundo) e manda o texto pro guia,
+  // que marca os passos já feitos
+  let lendoTela = false;
+  async function lerMissoes() {
+    if (MODO_PRINT || lendoTela) return;
+    if (!jogoAberto) { avisar('Abra o jogo pra ler as missões.', 6000); return; }
+    if (semLeitor) { avisar(SEM_LEITOR); return; }
+    lendoTela = true;
+    try {
+      const f = await fotografar('missoes');
+      if (f.erro) { avisar(`Missões: ${f.erro}.`, 6000); return; }
+      // o painel de missões fica preso no canto direito, com o tamanho pela altura da tela (vale também em monitor largo)
+      const J = f.J, w = Math.min(J.width, Math.round(J.height * 0.5333));
+      const r = await pedirOcr(`tela ${J.x + J.width - w} ${J.y + Math.round(J.height * 0.07)} ${Math.round(w * 0.983)} ${Math.round(J.height * 0.68)}`, 20000);
+      if (!r.ok) { avisar('Missões: não consegui ler a tela agora, aperte de novo.', 6000); return; }
+      if (win && !win.isDestroyed()) win.webContents.send('ocr', { linhas: r.linhas, escala: escalaDe(J) });
+    } finally { lendoTela = false; pedirOcr('soltar'); }
   }
 
   // ---------- price check ----------
   let preco = null;
-  let ultimoClip = null;
   function enviarPreco(d) { if (win && !win.isDestroyed()) win.webContents.send('preco', d); }
   async function checarPreco(t, mouse) {
     const it = precoMod.analisar(t);
     if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `preco: Ctrl+C ${it ? `${it.raridade} ${it.nome}` : 'não é item'}\n`); } catch {}
     if (!it) return;
-    // aparece mesmo com o jogo fechado (ex.: item copiado do site de trade), por 30 s
     mostrarAte = Math.max(mostrarAte, Date.now() + 30000);
     aplicarVisibilidade();
     const itemCurto = { nome: it.nome, base: it.base, raridade: it.raridade, pilha: it.pilha };
@@ -406,10 +433,11 @@ function iniciar() {
   // de transferência. O jeito antigo lia o texto copiado a cada 0,3 s: (1) ler "abre" a área de transferência e, se o
   // jogo copiava bem nessa hora, o Ctrl+C dele falhava; (2) outro programa que mexe nela (ditado por voz) brigava junto;
   // (3) o Ctrl+C no MESMO item de novo não fazia nada (o texto não mudava). Agora o texto é lido uma vez, depois do aviso.
-  let clipProc = null, clipQuedas = [], clipVelho = null, saindo = false;
-  let ultimoItem = { t: '', em: 0 }, avisouIdioma = 0;
+  // Regra da GGG: uma leitura por tecla. Só conta cópia feita PELO jogo, com ele na frente, e cada Ctrl+C é lido UMA vez.
+  let clipProc = null, clipQuedas = [], saindo = false;
+  let avisouIdioma = 0;
   function vigiarClipboard() {
-    if (clipProc || clipVelho || saindo) return;
+    if (clipProc || saindo) return;
     const p = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'clip.ps1'), '-Pai', String(process.pid)], { windowsHide: true });
     clipProc = p;
     let buf = '';
@@ -420,7 +448,7 @@ function iniciar() {
         const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         let m;
         if ((m = /^copia \d+ (jogo|outro)/.exec(l))) aoCopiar(m[1] === 'jogo', mousePx());
-        else if ((m = /^frente (jogo|outro)/.exec(l))) { frenteJogo = m[1] === 'jogo'; atualizarAtalhos(); }
+        else if ((m = /^frente (jogo|outro)/.exec(l))) { frenteJogo = m[1] === 'jogo'; atualizarAtalhos(); if (!frenteJogo) pararTudo(); }
         else if ((m = /^janela (-?\d+) (-?\d+) (\d+) (\d+)/.exec(l))) mudouAreaJogo({ x: +m[1], y: +m[2], width: +m[3], height: +m[4] });
         else if ((m = /^exe (.+)$/.exec(l))) achouExe(m[1]);
       }
@@ -430,9 +458,12 @@ function iniciar() {
       if (clipProc === p) clipProc = null;
       if (saindo) return;
       frenteJogo = null; atualizarAtalhos();
-      // caiu: abre de novo; caiu 3 vezes em 1 min: volta pro jeito antigo (ler a cada 0,3 s), que funciona sempre
+      // caiu: abre de novo; caiu 3 vezes em 1 min: avisa e tenta de novo daqui a 30 s
       clipQuedas = [...clipQuedas.filter((t) => Date.now() - t < 60000), Date.now()];
-      if (clipQuedas.length >= 3) vigiarClipboardVelho(); else setTimeout(vigiarClipboard, 1500);
+      if (clipQuedas.length < 3) { setTimeout(vigiarClipboard, 1500); return; }
+      clipQuedas = [];
+      avisar('O aviso do Ctrl+C parou. Tento de novo em 30 segundos.', 8000);
+      setTimeout(vigiarClipboard, 30000);
     });
   }
   function mudouAreaJogo(a) {
@@ -450,61 +481,105 @@ function iniciar() {
     if (LOG !== c && !AMB.OLHO_LOG) { lerInicio(); enviar('area'); }
   }
   const dbg2 = (m) => { if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `${m}\n`); } catch {} };
-  // depois do aviso: lê o texto (tenta de novo se quem copiou ainda está com a área de transferência aberta)
-  async function aoCopiar(doJogo, mouse) {
-    if (cfg.precos === false) return;
-    for (const ms of [30, 70, 150, 300]) {
-      await new Promise((ok) => setTimeout(ok, ms));
-      const t = await lerClipboard();
-      if (!t) continue;
-      if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `preco: copiou (${doJogo ? 'jogo' : 'outro'}, ${t.length} letras, item=${precoMod.ehItem(t)})\n`); } catch {}
-      if (!precoMod.ehItem(t)) {
-        if (!doJogo) return;
-        // item copiado com o jogo em espanhol, russo, coreano...: diz o porquê, em vez de não fazer nada
-        if (precoMod.ehItemDeOutroIdioma(t)) {
-          if (Date.now() - avisouIdioma > 60000) { avisouIdioma = Date.now(); avisar('Pra ver o preço, o jogo precisa estar em inglês ou em português (Options › Language).'); }
-          return;
-        }
-        continue;
+  // Ctrl+C no jogo: cada aperto dá UMA leitura. O jogo grava o texto em partes (dois avisos da mesma cópia), então espera
+  // 130 ms sem aviso novo antes de ler. Tecla segurada copia de novo a cada instante, e isso ainda é o mesmo aperto: com o
+  // mouse no mesmo lugar, não lê; com o mouse andando, espera 260 ms e desiste se os avisos continuarem chegando.
+  function umaPorCtrlC(ler) {
+    let timer = null, ultima = 0, seguidas = 0, onde = null, rapida = false;
+    return (mouse) => {
+      const t = Date.now(), d = t - ultima;
+      ultima = t; seguidas = d < 250 ? seguidas + 1 : 1;
+      if (timer && rapida) { if (seguidas >= 3) { clearTimeout(timer); timer = null; } return; }
+      if (timer) clearTimeout(timer);
+      else {
+        rapida = d < 1100;
+        if (rapida && (seguidas > 1 || Math.hypot(mouse.x - onde.x, mouse.y - onde.y) < 12)) return;
+        onde = mouse; // o mouse na hora da tecla
       }
-      // o mesmo item de novo: do jogo vale sempre (Ctrl+C de novo); de outro programa só se for outro item (o ditado
-      // por voz, por exemplo, devolve o texto que estava copiado depois de colar). O par de avisos de uma cópia só
-      // (o jogo grava o texto em partes) não busca duas vezes.
-      const igual = t === ultimoItem.t;
-      if (igual && (!doJogo || Date.now() - ultimoItem.em < 700)) return;
-      ultimoItem = { t, em: Date.now() };
-      ultimoClip = t;
-      checarPreco(t, mouse);
-      return;
+      timer = setTimeout(() => { timer = null; ler(onde); }, rapida ? 260 : 130);
+    };
+  }
+  const lerUmaCopia = umaPorCtrlC((mouse) => lerCopia(mouse));
+  function aoCopiar(doJogo, mouse) { if (doJogo && cfg.precos !== false) lerUmaCopia(mouse); }
+  // Veio vazio? Não tenta de novo sozinho: pede outro Ctrl+C.
+  async function lerCopia(mouse) {
+    const t = await lerClipboard();
+    if (!t) { avisar('Não peguei o item: aperte Ctrl+C de novo.', 4000); return; }
+    dbg2(`preco: copiou (${t.length} letras, item=${precoMod.ehItem(t)})`);
+    if (precoMod.ehItem(t)) { checarPreco(t, mouse); return; }
+    // item copiado com o jogo em espanhol, russo, coreano...: diz o porquê, em vez de não fazer nada
+    if (precoMod.ehItemDeOutroIdioma(t) && Date.now() - avisouIdioma > 60000) { avisouIdioma = Date.now(); avisar('Pra ver o preço, o jogo precisa estar em inglês ou em português (Options › Language).'); }
+  }
+
+  // ---------- preços que ficam na tela por um tempo ----------
+  // O programa não olha a tela sozinho, então não sabe quando a lista ou o inventário fechou. O preço sai: depois de um
+  // tempo; ou quando o mouse sai de cima daquela área por 2 s; ou quando o jogo sai da frente. (A posição do mouse não é
+  // leitura da tela.) Com a busca detalhada aberta, ou o preço ainda vindo do trade, ele espera.
+  const LISTA_TEMPO = 15000, INV_TEMPO = 25000, FORA_MS = 2000;
+  const vidas = new Map(); // nome → { area, esconder, ate, entrou, fora, espera() }
+  let relogioVidas = null;
+  function darVida(nome, area, ms, esconder, espera) {
+    const v = vidas.get(nome);
+    vidas.set(nome, { area, esconder, espera, ate: Date.now() + ms, entrou: !!(v && v.entrou), fora: 0 });
+    if (!relogioVidas) relogioVidas = setInterval(verVidas, 250);
+  }
+  function tirarVida(nome) {
+    vidas.delete(nome);
+    if (!vidas.size) { clearInterval(relogioVidas); relogioVidas = null; }
+  }
+  function verVidas() {
+    const p = mousePx(), t = Date.now();
+    for (const [nome, v] of [...vidas]) {
+      if (v.espera && v.espera(t)) { v.ate = Math.max(v.ate, t + 8000); v.fora = 0; continue; }
+      const a = v.area;
+      if (p.x >= a.x && p.x < a.x + a.width && p.y >= a.y && p.y < a.y + a.height) { v.entrou = true; v.fora = 0; }
+      else if (v.entrou && !v.fora) v.fora = t;
+      if (t > v.ate || (v.fora && t - v.fora > FORA_MS)) { tirarVida(nome); v.esconder(); }
     }
   }
-  async function vigiarClipboardVelho() {
-    if (clipVelho) return;
-    clipVelho = true;
-    ultimoClip = (await lerClipboard()) || ''; // o que já estava copiado antes de abrir não conta
-    let lendo = false;
-    clipVelho = setInterval(async () => {
-      if (cfg.precos === false || lendo) return;
-      lendo = true;
-      const t = await lerClipboard();
-      lendo = false;
-      if (t === null || t === ultimoClip) return;
-      ultimoClip = t;
-      if (precoMod.ehItem(t)) checarPreco(t, mousePx());
-    }, 300);
-  }
 
-  // "Ler os preços da tela" (botão no painel ou Ctrl+Shift+E): fotografa a tela (sem o overlay) e procura nomes de
-  // itens com preço. Na lista da Expedição (Runeshape Combinations, linhas "1x Nome"), o preço aparece AO LADO de
-  // cada linha, na tela, e o mais valioso fica dourado. Enquanto a lista estiver aberta, ele lê de novo a cada
-  // poucos segundos (acompanha quando você rola a lista) e some sozinho quando a lista fecha.
-  let telaTimer = null;
+  // ---------- o recado da atualização ----------
+  // Um cartão grande no alto do jogo, uma vez só: aparece quando o jogo está na frente e fecha com um clique, com uma
+  // tecla do Olho de Gato ou depois de 60 s na tela. Trocou de janela, ele some e volta com o jogo.
+  const NOV_L = 720, NOV_A = 500;
+  let novWin = null, novRelogio = null, novSeg = 0;
+  function fecharNovidade() {
+    if (novRelogio) { clearInterval(novRelogio); novRelogio = null; }
+    if (novWin && !novWin.isDestroyed()) novWin.destroy();
+    novWin = null;
+    if (!cfg.avisoRegra) { cfg.avisoRegra = true; salvarCfg(); }
+  }
+  function verNovidade() {
+    const naFrente = jogoAberto === true && frenteJogo !== false && visivel && !mover;
+    if (!naFrente) { if (novWin && !novWin.isDestroyed() && novWin.isVisible()) novWin.hide(); return; }
+    if (!novWin || novWin.isDestroyed()) {
+      novWin = new BrowserWindow({
+        x: 0, y: 0, width: NOV_L, height: NOV_A,
+        frame: false, transparent: true, resizable: false, movable: false, alwaysOnTop: true,
+        skipTaskbar: true, focusable: false, hasShadow: false, show: false, backgroundColor: '#00000000',
+        webPreferences: { ...PREF_ROTULOS, partition: 'novidade' },
+      });
+      novWin.setAlwaysOnTop(true, 'screen-saver');
+      novWin.loadFile(path.join(__dirname, 'novidade.html'));
+      return; // aparece na próxima volta, já carregado
+    }
+    if (novWin.webContents.isLoading()) return;
+    if (!novWin.isVisible()) {
+      const J = jogoPx(), e = Math.min(escalaDe(J), J.width / (NOV_L + 40));
+      porNoLugar(novWin, encaixar({ x: J.x + (J.width - NOV_L * e) / 2, y: J.y + 60 * e, width: NOV_L * e, height: NOV_A * e }, e));
+      novWin.showInactive(); novWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+    if (++novSeg >= 60) fecharNovidade();
+  }
+  function ligarNovidade() { if (!MODO_PRINT && !cfg.avisoRegra && !novRelogio) novRelogio = setInterval(verNovidade, 1000); }
+
+  // Ctrl+Shift+E: UMA foto da tela. Dela saem os preços do inventário (se estiver aberto) e os da lista da Expedição
+  // (Runeshape Combinations, linhas "1x Nome"): o preço aparece AO LADO de cada linha e o mais valioso fica dourado.
+  // Rolou a lista ou mudou o inventário: aperte de novo, que ele lê de novo.
   let caixaVisivel = null; // { w, h }: o pedaço da janela do overlay que aparece (recolhido = só a bolinha)
-  let seguir = null; // { ate, falhas, t, largura }
-  const SEGUIR_MS = 3 * 60000; // acompanha a lista por até 3 minutos; depois, aperte de novo
   function enviarTela(d) { if (win && !win.isDestroyed()) win.webContents.send('tela', d); }
 
-  let rotWin = null, rotTimer = null;
+  let rotWin = null;
   // partição própria: o zoom dessas janelas (que segue a resolução do jogo) não mexe no zoom do painel
   const PREF_ROTULOS = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, partition: 'rotulos' };
   function janelaRotulos() {
@@ -533,7 +608,7 @@ function iniciar() {
   }
   function mostrarRotulos(itens) {
     const w = janelaRotulos();
-    const { lista, ...lugar } = layoutRotulos(itens, jogoPx());
+    const J = jogoPx(), e = escalaDe(J), { lista, ...lugar } = layoutRotulos(itens, J);
     const mandar = () => {
       if (w.isDestroyed()) return;
       porNoLugar(w, lugar);
@@ -541,103 +616,75 @@ function iniciar() {
       if (!w.isVisible()) { w.showInactive(); w.setAlwaysOnTop(true, 'screen-saver'); }
     };
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
-    // some sozinho se parar de ler (ex.: o jogo saiu da frente)
-    clearTimeout(rotTimer); rotTimer = setTimeout(esconderRotulos, 12000);
+    const x0 = Math.min(...itens.map((x) => x.pos.x)) - 120 * e, x1 = Math.max(...itens.map((x) => x.pos.r)) + 260 * e;
+    const y0 = Math.min(...itens.map((x) => x.pos.y)) - 60 * e, y1 = Math.max(...itens.map((x) => x.pos.b)) + 60 * e;
+    darVida('lista', { x: J.x + x0, y: J.y + y0, width: x1 - x0, height: y1 - y0 }, LISTA_TEMPO, () => { esconderRotulos(); enviarTela({ fim: true }); });
   }
   function esconderRotulos() {
-    clearTimeout(rotTimer);
+    tirarVida('lista');
     if (rotWin && !rotWin.isDestroyed() && rotWin.isVisible()) { rotWin.webContents.send('rotulos', { lista: [] }); rotWin.hide(); }
   }
-  function pararSeguir() { if (seguir) clearTimeout(seguir.t); seguir = null; }
-
-  async function telaLida(j, linhas) {
-    clearTimeout(telaTimer);
-    const seguindo = !!seguir;
-    if (!j.ok) { pararSeguir(); esconderRotulos(); enviarTela({ erro: 'não consegui ler a tela agora' }); return; }
-    if (!j.fg) {
-      pararSeguir(); esconderRotulos();
-      if (!seguindo) enviarTela({ erro: 'deixe o jogo na frente (clique nele) e aperte de novo' }); else enviarTela({ fim: true });
-      return;
-    }
-    let itens = [];
-    const J = jogoPx(), escala = escalaDe(J);
-    linhas = noJogo(linhas, J);
+  // a lista da Expedição, lida da foto: [{ nome, qtd, txt, pos... }]
+  async function lerLista(J) {
+    const r = await pedirOcr(`tela ${J.x} ${J.y} ${J.width} ${J.height}`, 20000);
+    if (!r.ok) return { erro: 'não consegui ler a tela agora: aperte de novo' };
+    const escala = escalaDe(J), linhas = noJogo(r.linhas, J);
     try {
-      itens = await preco.precosNaTela(linhas, escala);
-      // linha sem o "3x" (o leitor não pegou, colado no ícone): lê aquele pedacinho de perto
-      if (itens.some((x) => x.semQtd)) itens = await preco.completarQtd(linhas, itens, ocrZoom, seguir ? (seguir.qtds = seguir.qtds || new Map()) : null, escala);
-    } catch (e) { pararSeguir(); esconderRotulos(); enviarTela({ erro: e.message }); return; }
-    itens = itens.map(({ linha, ...x }) => x); // a linha crua só servia pra leitura de perto
-    const naLista = itens.filter((x) => x.pos);
-    if (naLista.length) {
-      mostrarRotulos(naLista);
-      if (seguir) {
-        seguir.falhas = 0;
-        seguir.largura = Math.max(...naLista.map((x) => x.pos.r)) + 120 * escala; // dali pra frente lê só o lado da lista (mais leve)
-        if (Date.now() < seguir.ate) { clearTimeout(seguir.t); seguir.t = setTimeout(() => lerTela(true), 2000); } else pararSeguir();
+      let itens = await preco.precosNaTela(linhas, escala);
+      // linha sem o "3x" (o leitor não pegou, colado no ícone): lê aquele pedacinho da foto de perto
+      if (itens.some((x) => x.semQtd)) itens = await preco.completarQtd(linhas, itens, (c) => ocrZoom(c, J), null, escala);
+      return { itens: itens.map(({ linha, ...x }) => x), linhas: linhas.length }; // a linha crua só servia pra leitura de perto
+    } catch (e) { return { erro: e.message }; }
+  }
+  let vezTela = 0; // muda quando os preços são tirados no meio da leitura: o resultado que chegar depois não entra
+  async function lerTudo() {
+    if (MODO_PRINT || lendoTela) return;
+    const avisoTela = (msg) => { if (win && !win.isDestroyed()) win.webContents.send('tela-aviso', msg); };
+    if (!jogoAberto) { enviarTela({ erro: 'abra o jogo e a tela com os itens (lista da Expedição, Ritual ou inventário)' }); return; }
+    lendoTela = true;
+    try {
+      // os preços da leitura anterior saem antes (senão entram na foto), e o painel aberto recolhe na bolinha: ele fica em
+      // cima da lista da Expedição (os dois moram no lado esquerdo)
+      esconderRotulos(); esconderInv();
+      const abertoAntes = !cfg.recolhido && win && !win.isDestroyed() && win.isVisible();
+      if (abertoAntes) alternarRecolhido(true);
+      enviarTela({ lendo: true });
+      const vez = ++vezTela;
+      if (abertoAntes) await dormir(350);
+      const f = await fotografar('precos');
+      if (f.erro) { pararInv(); enviarTela({ erro: f.erro }); avisoTela(f.erro); return; }
+      const inv = await lerInv();
+      if (vez !== vezTela) { enviarTela({ fim: true }); return; }
+      porInv(inv);
+      // janela do Ritual aberta: os preços vão em cima das recompensas (ela e a lista da Expedição nunca abrem juntas)
+      const rit = await lerRitual();
+      if (vez !== vezTela) { enviarTela({ fim: true }); return; }
+      if (rit) {
+        if (rit.itens.length) mostrarRitual(rit);
+        enviarTela({ itens: rit.itens.map((x) => ({ nome: x.nome, qtd: x.qtd, txt: x.txt, div: x.div })), ritual: true, naTela: rit.itens.length, mostrando: rit.itens.length > 0 });
+        if (!rit.itens.length) avisoTela('vi a janela do Ritual, mas nenhuma recompensa com preço conhecido. Em arma, armadura e anel, use o Ctrl+C');
+        return;
       }
-    } else if (seguir && ++seguir.falhas < 2) {
-      // uma leitura falhou (ex.: o mouse em cima da lista): tenta mais uma vez antes de sumir
-      clearTimeout(seguir.t); seguir.t = setTimeout(() => lerTela(true), 1500);
-      return;
-    } else { pararSeguir(); esconderRotulos(); }
-    enviarTela({ itens, linhas: linhas.length, naTela: naLista.length, seguindo: !!seguir });
-    // com o painel recolhido ou na aba Atos, avisa quando não achou nada (senão parece que não fez nada)
-    if (!naLista.length && !seguindo && !(invSeg && invSeg.aberto) && win && !win.isDestroyed()) win.webContents.send('tela-aviso', itens.length ? `achei ${itens.length} itens com preço, mas não a lista da Expedição` : 'não achei a lista da Expedição na tela');
+      const l = semLeitor ? { erro: SEM_LEITOR } : await lerLista(f.J);
+      if (vez !== vezTela) { enviarTela({ fim: true }); return; }
+      if (l.erro) { enviarTela(inv ? { fim: true } : { erro: l.erro }); if (!inv) avisoTela(l.erro); return; }
+      const naLista = l.itens.filter((x) => x.pos);
+      if (naLista.length) mostrarRotulos(naLista);
+      enviarTela({ itens: l.itens, linhas: l.linhas, naTela: naLista.length, mostrando: naLista.length > 0 });
+      // com o painel recolhido ou na aba Atos, avisa quando não achou nada (senão parece que não fez nada)
+      if (!naLista.length && !inv) avisoTela(l.itens.length ? `achei ${l.itens.length} itens com preço, mas não a lista da Expedição` : 'não achei a lista da Expedição, a janela do Ritual nem o inventário aberto');
+    } finally { lendoTela = false; pedirOcr('soltar'); }
   }
-  function lerTela(continuar) {
-    if (MODO_PRINT) return;
-    if (!continuar) {
-      pararSeguir();
-      if (!jogoAberto) { enviarTela({ erro: 'abra o jogo e a tela com os itens (ex.: a lista da Expedição)' }); return; }
-      seguir = { ate: Date.now() + SEGUIR_MS, falhas: 0, t: null, largura: 0 };
-    } else if (!seguir) return;
-    if (semLeitor) { pararSeguir(); enviarTela({ erro: SEM_LEITOR }); return; }
-    if (!ocr) ocrIniciar(true);
-    const ini = Date.now();
-    const tentar = () => {
-      if (!ocr) { pararSeguir(); enviarTela({ erro: 'o leitor de tela do Windows não abriu' }); return; }
-      if (!ocrPronto || ocrOcupado) {
-        if (Date.now() - ini > 9000) { if (!continuar) enviarTela({ erro: 'o leitor de tela está ocupado: tente de novo' }); else if (seguir) seguir.t = setTimeout(() => lerTela(true), 2000); return; }
-        setTimeout(tentar, 150); return;
-      }
-      const J = jogoPx();
-      const larg = seguir && seguir.largura ? Math.min(J.width, Math.round(seguir.largura)) : J.width;
-      let pedido = `tela ${J.x} ${J.y} ${larg} ${J.height}`;
-      // tapa só o que aparece do overlay (a janela é mais larga que a bolinha; tapar ela toda escondia linhas da lista)
-      const b = tapar(true);
-      if (b) pedido += ` ${b.x} ${b.y} ${b.width} ${b.height}`;
-      ocrOcupado = true; ocrDesde = Date.now();
-      filaOcr.push('precos');
-      try { ocr.stdin.write(pedido + '\n'); } catch { ocrOcupado = false; filaOcr.pop(); pararSeguir(); enviarTela({ erro: 'falhou a leitura da tela' }); return; }
-      clearTimeout(telaTimer);
-      telaTimer = setTimeout(() => { pararSeguir(); enviarTela({ erro: 'a leitura demorou demais: tente de novo' }); }, 20000);
-    };
-    if (!continuar) enviarTela({ lendo: true });
-    // o painel aberto fica em cima da lista da Expedição (os dois moram no lado esquerdo): recolhe na bolinha antes
-    if (!continuar && !cfg.recolhido && win && !win.isDestroyed() && win.isVisible()) { alternarRecolhido(true); setTimeout(tentar, 500); return; }
-    tentar();
-  }
-  // Ctrl+Shift+E: liga a leitura (lista da Expedição e inventário); apertando de novo com os preços na tela, desliga
-  function atalhoExpedicao() {
-    if (seguir || invSeg || (rotWin && !rotWin.isDestroyed() && rotWin.isVisible())) { pararTudo(); return; }
-    lerTudo();
-  }
-  function lerTudo() { iniciarInv(); lerTela(false); }
-  function pararTudo() { pararSeguir(); esconderRotulos(); pararInv(); enviarTela({ fim: true }); }
+  function pararTudo() { vezTela++; esconderRotulos(); pararInv(); enviarTela({ fim: true }); }
 
   // ---------- preço no inventário, pelo desenho de cada casa ----------
-  // Com o inventário aberto, Ctrl+Shift+E (ou o botão) põe o preço em cima de cada moeda, runa, ômen... (o desenho
-  // diz qual é, sem passar o mouse; o número da pilha é lido no canto). Ctrl+C num item com o inventário aberto
-  // põe o preço dele em cima da casa (item raro precisa dos mods: o desenho não basta). Enquanto o inventário
-  // estiver aberto, lê de novo a cada 1,5 s (só as casas que mudaram); fechou, tudo some.
-  // Só fotografa a tela (os pixels da grade): não lê a memória do jogo, não aperta tecla, não clica.
-  let invSeg = null; // { t, aberto, fechado, falhas, ate, itens, marcas: Map("col,lin" → preço do Ctrl+C) }
+  // Com o inventário aberto, Ctrl+Shift+E põe o preço em cima de cada moeda, runa, ômen... (o desenho diz qual é, sem
+  // passar o mouse; o número da pilha é lido no canto). Ctrl+C num item põe o preço dele em cima da casa em que o mouse
+  // está (item raro precisa dos mods: o desenho não basta), sem olhar a tela.
+  // Só usa a foto da tecla (os pixels da grade): não lê a memória do jogo, não aperta tecla, não clica.
+  let invSeg = null; // { itens, marcas: Map("col,lin" → preço do Ctrl+C) }
+  let caixaDesde = 0; // a caixinha da busca detalhada está aberta desde quando (0 = fechada)
   let invWin = null;
-  // a cada 1,5 s lê as casas de novo; entre uma e outra, a cada 0,25 s só confere se o inventário ainda está aberto
-  // (as linhas da grade): fechou, o preço some em ~0,5 s (antes ficava uns
-  // segundos na tela)
-  const INV_MS = 1500, INV_RAPIDO = 250, INV_MAX = 20 * 60000;
   const tmpFoto = path.join(os.tmpdir(), `olho-de-gato-inv-${process.pid}.raw`);
   const tmpNum = path.join(os.tmpdir(), `olho-de-gato-num-${process.pid}.raw`);
   const b64 = (p) => Buffer.from(p, 'utf8').toString('base64'); // caminho com espaço ou acento chega inteiro no leitor
@@ -646,30 +693,18 @@ function iniciar() {
     const g = invMod.grade(J.width, J.height);
     return { ...g, x: g.x + J.x, y: g.y + J.y };
   }
-  // fotografa um pedaço da tela (só os pixels, BGRA); null se o jogo não está na frente ou o leitor falhou
-  function ocrFoto(c) {
-    return new Promise((res) => {
-      if (!ocr || !ocrPronto) { res(null); return; }
-      const t = setTimeout(() => res(null), 8000);
-      ocrOcupado = true; ocrDesde = Date.now();
-      filaOcr.push((j) => {
-        clearTimeout(t);
-        // os pixels ficam no arquivo: quem lê é a thread do inventário (aqui não pode pesar: trava o mouse)
-        res(j && j.ok && j.fg ? { w: j.w, h: j.h } : null);
-      });
-      try { ocr.stdin.write(`foto ${c.x} ${c.y} ${c.w} ${c.h} ${b64(tmpFoto)}\n`); } catch { clearTimeout(t); ocrOcupado = false; filaOcr.pop(); res(null); }
-    });
+  // recorta um pedaço da foto (só os pixels, BGRA) e grava no tmpFoto: quem lê é a thread do inventário (aqui não pode
+  // pesar: trava o mouse)
+  async function ocrFoto(c) {
+    const r = await pedirOcr(`foto ${c.x} ${c.y} ${c.w} ${c.h} ${b64(tmpFoto)}`);
+    return r.ok ? { w: r.w, h: r.h } : null;
   }
   // lê o texto de uma imagem montada aqui (os números das pilhas)
-  function ocrCru(n) {
-    return new Promise((res) => {
-      if (!ocr || !ocrPronto || semLeitor) { res(null); return; }
-      try { fs.writeFileSync(tmpNum, n.bgra); } catch { res(null); return; }
-      const t = setTimeout(() => res(null), 8000);
-      ocrOcupado = true; ocrDesde = Date.now();
-      filaOcr.push((j, linhas) => { clearTimeout(t); res(j && j.ok ? linhas : null); });
-      try { ocr.stdin.write(`cru ${b64(tmpNum)} ${n.w} ${n.h} ${n.esc || 2}\n`); } catch { clearTimeout(t); ocrOcupado = false; filaOcr.pop(); res(null); }
-    });
+  async function ocrCru(n) {
+    if (semLeitor) return null;
+    try { fs.writeFileSync(tmpNum, n.bgra); } catch { return null; }
+    const r = await pedirOcr(`cru ${b64(tmpNum)} ${n.w} ${n.h} ${n.esc || 2}`);
+    return r.ok ? r.linhas : null;
   }
   // A comparação das casas com os ícones roda numa thread separada (app/inventario-trabalho.js). Aqui, na thread
   // principal, não pode ter conta pesada: a janela do overlay deixa o clique passar pro jogo com um gancho do mouse
@@ -721,82 +756,69 @@ function iniciar() {
       try { trabalhador().postMessage({ ...msg, tipo: 'ler', id }); } catch (e) { trabPend.delete(id); clearTimeout(tempo); res({ erro: e.message }); }
     });
   }
-  function iniciarInv() {
-    if (MODO_PRINT) return;
-    trabalhador();
-    if (!ocr) ocrIniciar(true);
-    if (invSeg) {
-      invSeg.ate = Date.now() + INV_MAX;
-      invSeg.completa = 0; // a próxima leitura é a das casas, não só a conferida
-      // já está lendo: lê de novo assim que terminar (nunca duas leituras juntas: a foto é o mesmo arquivo)
-      if (invSeg.lendo) invSeg.denovo = true; else { clearTimeout(invSeg.t); invSeg.t = setTimeout(invLer, 50); }
-      return;
-    }
-    invSeg = { t: null, aberto: false, fechado: 0, falhas: 0, ate: Date.now() + INV_MAX, itens: [], marcas: new Map() };
-    invSeg.t = setTimeout(invLer, 50);
-  }
-  function pararInv() {
-    if (invSeg) clearTimeout(invSeg.t);
-    invSeg = null;
-    esconderInv();
-    if (win && !win.isDestroyed()) win.webContents.send('inventario', null);
-  }
-  async function invLer() {
-    const seg = invSeg;
-    if (!seg) return;
-    if (seg.lendo) { seg.denovo = true; return; }
-    seg.lendo = true; seg.denovo = false;
-    try { await invLerUmaVez(seg); } finally { seg.lendo = false; }
-    if (invSeg === seg && seg.denovo) { clearTimeout(seg.t); seg.t = setTimeout(invLer, 30); }
-  }
-  async function invLerUmaVez(seg) {
-    if (Date.now() > seg.ate) { pararInv(); return; }
-    const proxima = (ms) => { if (invSeg === seg) { clearTimeout(seg.t); seg.t = setTimeout(invLer, ms); } };
-    // o leitor ainda abrindo ou ocupado com outra leitura: tenta daqui a pouco
-    if (!ocr || !ocrPronto) { if (!ocr) ocrIniciar(true); if (++seg.falhas > 40) pararInv(); else proxima(300); return; }
+  // lê o inventário da foto: null se ele não está aberto (ou não deu pra ler)
+  async function lerInv() {
     const g = gradeTela();
     const c = { x: Math.floor(g.x - 8), y: Math.floor(g.y - 8), w: Math.ceil(g.s * g.colunas + 16), h: Math.ceil(g.s * g.linhas + 16) };
     const f = await ocrFoto(c);
-    if (invSeg !== seg) return;
-    if (!f) {
-      // jogo fora da frente (ou falhou): esconde, e desiste depois de um tempo
-      esconderInv();
-      if (++seg.falhas > 20) pararInv(); else proxima(INV_MS);
-      return;
+    if (!f) return null;
+    const msg = { arquivo: tmpFoto, w: f.w, h: f.h, g, ox: c.x, oy: c.y, semBaixo: [] };
+    let r = await lerNaThread({ ...msg, rapido: true }); // só diz se está aberto
+    if (r && r.aberto) r = await lerNaThread({ ...msg, rapido: false });
+    if (!r || r.erro) { dbgInv(r ? r.erro : 'sem resposta'); return null; }
+    if (!r.aberto) return null;
+    let itens = [];
+    try { itens = await preco.precosDasCasas(r.casas || []); } catch (e) { dbgInv(e.message); }
+    return { g, itens, vazias: new Set(r.vazias || []) };
+  }
+  // a janela de recompensas do Ritual, na MESMA foto: null se ela não está aberta. Os ômens (e as moedas) saem pelo
+  // desenho, como no inventário; o que está cinza (tributo que não chega) só entra quando não há dúvida.
+  async function lerRitual() {
+    const J = jogoPx();
+    const grades = invMod.gradesRitual(J.width, J.height).map((g) => ({ ...g, x: g.x + J.x, y: g.y + J.y }));
+    if (!grades.length) return null;
+    const x0 = Math.max(J.x, Math.floor(Math.min(...grades.map((g) => g.x)) - 8)), x1 = Math.min(J.x + J.width, Math.ceil(Math.max(...grades.map((g) => g.x + g.s * g.colunas)) + 8));
+    const c = { x: x0, y: Math.floor(grades[0].y - 8), w: x1 - x0, h: Math.ceil(grades[0].s * grades[0].linhas + 16) };
+    const f = await ocrFoto(c);
+    if (!f) return null;
+    const r = await lerNaThread({ arquivo: tmpFoto, w: f.w, h: f.h, grades, ox: c.x, oy: c.y });
+    if (!r || r.erro) { dbgInv(`ritual: ${r ? r.erro : 'sem resposta'}`); return null; }
+    if (!r.aberto) return null;
+    let itens = [];
+    try { itens = await preco.precosDasCasas(r.casas || []); } catch (e) { dbgInv(e.message); }
+    dbgInv(`ritual: ${(r.casas || []).length} casas, ${itens.length} com preço`);
+    return { g: r.g, itens };
+  }
+  // o preço de cada recompensa, na mesma janela da lista da Expedição (nunca aparecem juntas): não pega clique nenhum
+  function mostrarRitual({ g, itens }) {
+    const w = janelaRotulos();
+    const { casas: _c, lista, grade, ...lugar } = layoutInv(itens, new Map(), g, jogoPx());
+    const mandar = () => {
+      if (w.isDestroyed()) return;
+      porNoLugar(w, lugar);
+      w.webContents.send('rotulos', { casas: lista, grade });
+      if (!w.isVisible()) { w.showInactive(); w.setAlwaysOnTop(true, 'screen-saver'); }
+    };
+    if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
+    const folga = g.s * 0.6;
+    darVida('lista', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, INV_TEMPO, () => { esconderRotulos(); enviarTela({ fim: true }); });
+  }
+  // põe na tela o que a leitura achou. O preço do Ctrl+C fica, a não ser que a casa tenha ficado vazia ou com outro item
+  function porInv(inv) {
+    if (!inv) { pararInv(); return; }
+    const marcas = invSeg ? invSeg.marcas : new Map();
+    const desenho = new Map(inv.itens.map((x) => [x.chave, x]));
+    for (const [k, m] of [...marcas]) {
+      const d = desenho.get(k);
+      if (inv.vazias.has(k) || (d && m.nome && !m.pendente && d.nome !== m.nome)) marcas.delete(k);
     }
-    seg.falhas = 0;
-    const completa = !seg.completa || Date.now() - seg.completa >= INV_MS;
-    let r = await lerNaThread({ arquivo: tmpFoto, w: f.w, h: f.h, g, ox: c.x, oy: c.y, semBaixo: seg.mostradas || [], rapido: !completa });
-    if (r && r.erro) { dbgInv(r.erro); r = null; }
-    if (r && r.aberto && completa) {
-      try { r.itens = await preco.precosDasCasas(r.casas || []); } catch (e) { dbgInv(e.message); r.itens = []; }
-      r.vazias = new Set(r.vazias || []);
-    }
-    if (invSeg !== seg) return;
-    if (!r || !r.aberto) {
-      // fechou? Uma leitura "fechada" sozinha pode ser engano (algo passou por cima da grade): confere de novo em 0,3 s
-      // antes de tirar os preços (tirar e pôr de volta = piscar). Na 2ª seguida (ou se nunca abriu), some e para.
-      if (!seg.aberto || ++seg.fechado >= 2) { pararInv(); return; }
-      proxima(80);
-      return;
-    }
-    seg.aberto = true; seg.fechado = 0;
-    if (!completa) { proxima(INV_RAPIDO); return; } // só conferiu: continua aberto
-    seg.completa = Date.now();
-    // preços ESTÁVEIS (o que já foi precificado fica, sem piscar): a casa que não deu pra ler agora (a caixa de mods de outro item por cima) fica com o preço de antes.
-    // Sai só quando a casa fica vazia de verdade (bordas da grade à vista) ou outro item aparece nela.
-    const novos = new Map(r.itens.map((x) => [x.chave, x]));
-    for (const x of seg.itens || []) if (!novos.has(x.chave) && !r.vazias.has(x.chave)) novos.set(x.chave, x);
-    seg.itens = [...novos.values()];
-    // preço do Ctrl+C: fica até a casa ficar vazia de verdade em 2 leituras seguidas (o item saiu dali) ou outro item
-    // aparecer nela (o desenho é de outro nome)
-    for (const [k, m] of [...seg.marcas]) {
-      const d = novos.get(k);
-      if (d && m.nome && d.nome !== m.nome && !m.pendente) { seg.marcas.delete(k); continue; }
-      if (r.vazias.has(k)) { if (++m.vaziaN >= 2) seg.marcas.delete(k); } else m.vaziaN = 0;
-    }
-    mostrarInv(g);
-    proxima(INV_RAPIDO);
+    invSeg = { itens: inv.itens, marcas };
+    mostrarInv(inv.g);
+  }
+  function pararInv() {
+    invSeg = null;
+    esconderInv();
+    if (win && !win.isDestroyed()) win.webContents.send('inventario', null);
   }
   // o preço que o Ctrl+C achou, curto, pra caber em cima da casa
   function precoCurto(r) {
@@ -825,14 +847,15 @@ function iniciar() {
   function marcarCasa(mouse, r) {
     const g = gradeTela();
     const c = casaDoMouse(mouse, g);
-    if (!c) return;
+    if (!c || MODO_PRINT) return;
     const p = r ? precoCurto(r) : { txt: '…', div: 0, pendente: true };
     if (!p) { desmarcarCasa(mouse); return; }
+    // o preço demorou e as marcas já saíram da tela: não volta (o inventário pode ter fechado); ele aparece no aviso do olho
+    if (r && !(invSeg && invSeg.marcas.has(c.chave))) return;
     const rar = r && r.item && r.item.raridade;
-    if (!invSeg) iniciarInv(); // começa a olhar o inventário (a 1ª leitura confirma que ele está aberto)
-    invSeg.marcas.set(c.chave, { col: c.col, lin: c.lin, ...p, nome: r && r.item ? r.item.nomeEn || r.item.nome : '', vaziaN: 0, aj: ajusteDaBusca(r), raridade: rar === 'Unique' ? 'unico' : rar === 'Rare' ? 'raro' : rar === 'Magic' ? 'magico' : rar === 'Normal' ? 'normal' : '' });
-    // já sabe que o inventário está aberto: mostra na hora (senão espera a leitura confirmar)
-    if (invSeg.aberto) mostrarInv(g);
+    if (!invSeg) invSeg = { itens: [], marcas: new Map() };
+    invSeg.marcas.set(c.chave, { col: c.col, lin: c.lin, ...p, nome: r && r.item ? r.item.nomeEn || r.item.nome : '', aj: ajusteDaBusca(r), raridade: rar === 'Unique' ? 'unico' : rar === 'Rare' ? 'raro' : rar === 'Magic' ? 'magico' : rar === 'Normal' ? 'normal' : '' });
+    mostrarInv(g);
   }
   function desmarcarCasa(mouse) {
     const g = gradeTela();
@@ -840,7 +863,7 @@ function iniciar() {
     const m = c && invSeg && invSeg.marcas.get(c.chave);
     if (!m || !m.pendente) return;
     invSeg.marcas.delete(c.chave);
-    if (invSeg.aberto) mostrarInv(g);
+    mostrarInv(g);
   }
   function janelaInv() {
     if (invWin && !invWin.isDestroyed()) return invWin;
@@ -886,11 +909,10 @@ function iniciar() {
   function mostrarInv(g) {
     const seg = invSeg;
     if (!seg) return;
-    const { casas, lista, grade, ...lugar } = layoutInv(seg.itens || [], seg.marcas, g, jogoPx());
-    seg.mostradas = casas.map((x) => `${x.col},${x.lin}`);
+    const { casas: _c, lista, grade, ...lugar } = layoutInv(seg.itens || [], seg.marcas, g, jogoPx());
     // o painel do overlay também mostra a lista (e o total)
     if (win && !win.isDestroyed()) win.webContents.send('inventario', { itens: (seg.itens || []).map((x) => ({ nome: x.nome, qtd: x.qtd, txt: x.txt, div: x.div, cada: x.cada })), marcas: [...seg.marcas.values()].filter((m) => !m.pendente).length, total: (seg.itens || []).reduce((a, x) => a + (x.div || 0), 0), totalTxt: preco && preco.txt ? preco.txt((seg.itens || []).reduce((a, x) => a + (x.div || 0), 0)) : '' });
-    if (!lista.length) { esconderInv(); return; }
+    if (!lista.length) { pararInv(); return; }
     const w = janelaInv();
     const mandar = () => {
       if (w.isDestroyed()) return;
@@ -899,9 +921,12 @@ function iniciar() {
       if (!w.isVisible()) { w.showInactive(); w.setAlwaysOnTop(true, 'screen-saver'); }
     };
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
+    const folga = g.s * 0.6;
+    darVida('inv', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, INV_TEMPO, pararInv,
+      (t) => (caixaDesde && t - caixaDesde < 180000) || (invSeg && [...invSeg.marcas.values()].some((x) => x.pendente && t - x.em < 60000)));
   }
   function esconderInv() {
-    if (invSeg) invSeg.mostradas = [];
+    tirarVida('inv'); caixaDesde = 0;
     if (invWin && !invWin.isDestroyed() && invWin.isVisible()) { invWin.webContents.send('rotulos', { casas: [] }); invWin.setIgnoreMouseEvents(true, { forward: true }); invWin.hide(); }
   }
 
@@ -949,11 +974,55 @@ function iniciar() {
   let frenteJogo = null, atalhos = null, atalhosLigados = false; // null = ainda não se sabe (ficam ligados)
   function atualizarAtalhos() {
     if (!atalhos || MODO_PRINT) return;
-    const quer = mover || frenteJogo !== false;
+    const quer = !(tecWin && !tecWin.isDestroyed()) && (mover || frenteJogo !== false); // escolhendo tecla nova: as antigas ficam soltas
     if (quer === atalhosLigados) return;
     atalhosLigados = quer;
     if (!quer) { globalShortcut.unregisterAll(); return; }
-    for (const [k, f] of Object.entries(atalhos)) { try { globalShortcut.register(k, f); } catch {} }
+    const uso = teclas.emUso(cfg.teclas);
+    for (const [id, f] of Object.entries(atalhos)) { try { if (uso[id]) globalShortcut.register(uso[id], f); } catch {} }
+  }
+  // o Windows repete o atalho enquanto a tecla fica segurada. Segurar é UM aperto: as teclas que leem a tela só valem de
+  // novo depois de 1,1 s sem repetição (a espera mais longa do Windows antes de repetir é 1 s)
+  function umaPorAperto(f) {
+    let ultimo = 0;
+    return () => { const t = Date.now(), seguida = t - ultimo < 1100; ultimo = t; if (!seguida) f(); };
+  }
+
+  // ---------- trocar as teclas ----------
+  let tecWin = null;
+  const carasTeclas = () => Object.fromEntries(Object.entries(teclas.emUso(cfg.teclas)).map(([id, t]) => [id, t ? teclas.cara(t) : 'sem tecla']));
+  function listaTeclas() {
+    const uso = teclas.emUso(cfg.teclas);
+    return { acoes: teclas.ACOES.map((a) => ({ id: a.id, nome: a.nome, sobre: a.sobre, cara: uso[a.id] ? teclas.cara(uso[a.id]) : '' })) };
+  }
+  function abrirTeclas() {
+    if (MODO_PRINT) return;
+    if (tecWin && !tecWin.isDestroyed()) { tecWin.show(); tecWin.focus(); return; }
+    tecWin = new BrowserWindow({
+      width: 480, height: 618, center: true, frame: false, resizable: false, maximizable: false, fullscreenable: false,
+      show: false, backgroundColor: '#17100a', icon: ICONE, title: 'Olho de Gato: teclas de atalho',
+      webPreferences: { ...PREF_ROTULOS, partition: 'teclas' },
+    });
+    tecWin.setAlwaysOnTop(true, 'screen-saver');
+    tecWin.on('closed', () => { tecWin = null; atualizarAtalhos(); });
+    tecWin.once('ready-to-show', () => { if (tecWin) { tecWin.show(); tecWin.focus(); } });
+    tecWin.loadFile(path.join(__dirname, 'teclas.html'));
+    atualizarAtalhos();
+  }
+  // id '*' = todas de volta ao padrão
+  function trocarTecla(id, nova) {
+    if (id === '*') delete cfg.teclas;
+    else {
+      const r = teclas.podeTrocar(cfg.teclas, id, nova);
+      if (r.erro) return r;
+      let livre = false;
+      try { livre = globalShortcut.register(r.tecla, () => {}); if (livre) globalShortcut.unregister(r.tecla); } catch {}
+      if (!livre) return { erro: `outro programa do seu PC já usa ${teclas.cara(r.tecla)}` };
+      cfg.teclas = { ...teclas.emUso(cfg.teclas), [id]: r.tecla };
+    }
+    salvarCfg(); montarMenu();
+    if (win && !win.isDestroyed()) win.webContents.send('teclas', carasTeclas());
+    return listaTeclas();
   }
 
   // ---------- tamanho do painel ----------
@@ -992,11 +1061,16 @@ function iniciar() {
     try {
       const r = await net.fetch(VERSOES, { headers: { 'User-Agent': 'OlhoDeGato', Accept: 'application/vnd.github+json' } });
       if (!r.ok) return;
-      const v = /^v?(\d+\.\d+\.\d+)$/.exec(String((await r.json()).tag_name || ''));
+      const j = await r.json();
+      const v = /^v?(\d+\.\d+\.\d+)$/.exec(String(j.tag_name || ''));
       if (!v || !maior(v[1], app.getVersion()) || versaoNova === v[1]) return;
       versaoNova = v[1];
       montarMenu();
-      avisar(`Saiu a versão ${versaoNova} do Olho de Gato. Pra baixar: botão direito no olho perto do relógio.`);
+      // a primeira linha do texto da versão diz o motivo; a janela aparece mesmo com o jogo fechado, pra dar tempo de ler
+      const motivo = String(j.body || '').split('\n')[0].replace(/[*_`#]/g, '').trim().slice(0, 160);
+      mostrarAte = Math.max(mostrarAte, Date.now() + 30000);
+      aplicarVisibilidade();
+      avisar(`Saiu a versão ${versaoNova} do Olho de Gato.${motivo ? ` ${motivo}` : ''} Pra baixar: botão direito no olho perto do relógio.`, 25000);
     } catch {}
   }
 
@@ -1018,6 +1092,25 @@ function iniciar() {
     cfg.recolhido = typeof v === 'boolean' ? v : !cfg.recolhido; salvarCfg();
     win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: cfg.recolhido });
     montarMenu();
+  }
+
+  // Aberto pelo preço, com o olho recolhido ("ver os mods"): tirou o mouse do painel pra clicar no jogo, ele volta sozinho
+  // pro ícone (pedido dos comentários, 23/12). O clique não é olhado nem "comido": só a posição do mouse conta.
+  let visita = null; // { t, dentro, desde }
+  function fimVisita() { if (visita) { clearInterval(visita.t); visita = null; } }
+  function comecarVisita() {
+    fimVisita();
+    const v = visita = { dentro: false, desde: Date.now(), espera: 0 };
+    v.t = setInterval(() => {
+      if (!win || win.isDestroyed() || cfg.recolhido || mover) { fimVisita(); return; }
+      const b = win.getBounds(), p = screen.getCursorScreenPoint(), t = Date.now();
+      const l = caixaVisivel ? Math.min(b.width, caixaVisivel.w) : b.width, a = caixaVisivel ? Math.min(b.height, caixaVisivel.h) : b.height;
+      const sobre = p.x >= b.x - 10 && p.x < b.x + l + 10 && p.y >= b.y - 10 && p.y < b.y + a + 10;
+      if (sobre) v.dentro = true;
+      if (sobre || arrasto) { v.desde = t; return; }
+      if (v.espera) { v.desde = t; v.dentro = false; return; } // buscando de novo: espera o preço chegar e dá tempo de ler
+      if (t - v.desde >= (v.dentro ? 1200 : 7000)) { fimVisita(); alternarRecolhido(true); }
+    }, 200);
   }
 
   // arrastar pelo topo do painel (ou pela bolinha do olho): a janela segue o mouse até soltar
@@ -1051,17 +1144,19 @@ function iniciar() {
 
   function montarMenu() {
     if (!tray) return;
-    const tam = tamanho(), auto = !preco || !preco.ligaFixa();
+    const tc = carasTeclas(), tam = tamanho(), auto = !preco || !preco.ligaFixa();
     tray.setContextMenu(Menu.buildFromTemplate([
       ...(versaoNova ? [{ label: `Baixar a versão nova (${versaoNova})…`, click: () => shell.openExternal(PAGINA) }, { type: 'separator' }] : []),
-      { label: visivel ? 'Esconder  (Ctrl+Shift+O)' : 'Mostrar  (Ctrl+Shift+O)', click: alternarVisivel },
-      { label: mover ? 'Travar no lugar  (Ctrl+Shift+M)' : 'Mover a janela  (Ctrl+Shift+M)', click: () => travar(!mover) },
-      { label: cfg.compacto ? 'Modo completo  (Ctrl+Shift+C)' : 'Modo compacto  (Ctrl+Shift+C)', click: alternarCompacto },
+      { label: visivel ? `Esconder  (${tc.mostrar})` : `Mostrar  (${tc.mostrar})`, click: alternarVisivel },
+      { label: mover ? `Travar no lugar  (${tc.mover})` : `Mover a janela  (${tc.mover})`, click: () => travar(!mover) },
+      { label: cfg.compacto ? `Modo completo  (${tc.compacto})` : `Modo compacto  (${tc.compacto})`, click: alternarCompacto },
       { label: cfg.recolhido ? 'Abrir o painel' : 'Recolher no olho', click: () => alternarRecolhido() },
-      { label: 'Ler as missões da tela (OCR)', type: 'checkbox', checked: cfg.ocr !== false, click: (i) => { cfg.ocr = i.checked; salvarCfg(); if (!i.checked) ocrParar(); else ocrFalhas = 0; } },
       { label: 'Price check (Ctrl+C em cima do item)', type: 'checkbox', checked: cfg.precos !== false, click: (i) => { cfg.precos = i.checked; salvarCfg(); } },
       { label: cfg.aba === 'precos' ? 'Mostrar a aba Atos' : 'Mostrar a aba Preços', click: () => trocarAba(cfg.aba === 'precos' ? 'atos' : 'precos') },
-      { label: 'Preços da Expedição na tela  (Ctrl+Shift+E)', click: atalhoExpedicao },
+      { type: 'separator' },
+      { label: `No jogo, ${tc.precos}: preços da Expedição, do Ritual e do inventário`, enabled: false },
+      { label: `No jogo, ${tc.missoes}: ler as missões`, enabled: false },
+      { label: 'Trocar as teclas de atalho…', click: abrirTeclas },
       { type: 'separator' },
       { label: 'Tamanho do painel', submenu: [['Pequeno', 0.85], ['Normal', 1], ['Grande', 1.25], ['Muito grande', 1.5]].map(([label, v]) => ({ label, type: 'radio', checked: Math.abs(tam - v) < 0.01, click: () => trocarTamanho(v) })) },
       { label: 'Liga do trade', submenu: [
@@ -1120,19 +1215,26 @@ function iniciar() {
     });
     ipcMain.handle('inicio', () => {
       const primeira = !MODO_PRINT && !cfg.jaAbriu; // boas-vindas com o passo a passo, só na primeira vez
+      ligarNovidade(); // o recado da atualização, uma vez, quando o jogo estiver na frente
       if (primeira) { cfg.jaAbriu = true; salvarCfg(); mostrarAte = Date.now() + 90000; } // com o jogo fechado, dá tempo de ler
-      return { ...estado, primeira, mover, compacto: !!cfg.compacto, recolhido: !MODO_PRINT && !!cfg.recolhido, ocr: ocrLigado(), print: !!MODO_PRINT, espaco: MODO_PRINT ? +(arg('espaco') || 1040) - 8 : espacoLivre(), aba: MODO_PRINT ? abaDoTeste() : cfg.aba || 'atos', categorias: preco.categorias(), precos: cfg.precos !== false };
+      return { ...estado, primeira, mover, compacto: !!cfg.compacto, recolhido: !MODO_PRINT && !!cfg.recolhido, print: !!MODO_PRINT, espaco: MODO_PRINT ? +(arg('espaco') || 1040) - 8 : espacoLivre(), aba: MODO_PRINT ? abaDoTeste() : cfg.aba || 'atos', categorias: preco.categorias(), teclas: carasTeclas(), precos: cfg.precos !== false };
     });
     ipcMain.handle('tabela', async (_e, cat) => {
       try { return await preco.tabela(String(cat || 'Runes')); } catch (e) { return { erro: e.message, itens: [] }; }
     });
+    ipcMain.on('novidade-lida', fecharNovidade);
+    ipcMain.handle('teclas', listaTeclas);
+    ipcMain.handle('trocar-tecla', (_e, id, nova) => trocarTecla(String(id || ''), String(nova || '')));
+    ipcMain.on('fechar-teclas', () => { if (tecWin && !tecWin.isDestroyed()) tecWin.close(); });
     ipcMain.on('caixa', (_e, c) => { if (c && isFinite(c.w) && isFinite(c.h)) caixaVisivel = { w: Math.max(20, +c.w * tamanho()), h: Math.max(20, +c.h * tamanho()) }; });
     // "Buscar de novo" com o filtro que você ajustou no painel (ligar/desligar mods, mínimo de cada um)
     ipcMain.handle('rebuscar', async (_e, ref, ajustes) => {
       const lista = (Array.isArray(ajustes) ? ajustes : []).slice(0, 40).map((a) => ({ ativo: !!(a && a.ativo), min: a && typeof a.min === 'number' && isFinite(a.min) ? a.min : null }));
       // espera a vez na fila do trade (cooldown): o botão "Buscar de novo" mostra quanto falta
       const aviso = (a) => { if (win && !win.isDestroyed()) win.webContents.send('rebuscar-espera', a.espera ? { esperaAte: Date.now() + a.espera * 1000 } : { fila: a.fila || 0 }); };
-      try { return await preco.rebuscar(+ref, lista, aviso); } catch (e) { return { erro: e.message, calma: !!e.calma }; }
+      const v = visita;
+      if (v) v.espera++;
+      try { return await preco.rebuscar(+ref, lista, aviso); } catch (e) { return { erro: e.message, calma: !!e.calma }; } finally { if (v) v.espera--; }
     });
 
     // OLHO_DEBUG=<arquivo>: grava o que o painel faz (cliques, mouse) pra achar defeito
@@ -1151,6 +1253,7 @@ function iniciar() {
       if (!invWin || invWin.isDestroyed() || MODO_PRINT) return;
       if (v) invWin.setIgnoreMouseEvents(false); else invWin.setIgnoreMouseEvents(true, { forward: true });
     });
+    ipcMain.on('inv-caixa', (_e, v) => { caixaDesde = v ? Date.now() : 0; });
     // "Buscar" na caixinha da busca detalhada (botão ao lado do preço do Ctrl+C no inventário): uma busca no trade com
     // os mods ligados e o mínimo de cada um (a % do valor do item). O preço novo fica na casa e aparece no aviso do olho.
     ipcMain.handle('rebuscar-casa', async (_e, k, ajustes) => {
@@ -1169,7 +1272,7 @@ function iniciar() {
         if (p) Object.assign(atual, { txt: p.txt, div: p.div, nada: !!p.nada, duvida: !!p.duvida });
         const aj = ajusteDaBusca(r);
         if (aj) atual.aj = aj;
-        if (invSeg.aberto) mostrarInv(gradeTela());
+        mostrarInv(gradeTela());
       }
       return { ok: true, total: r.total || 0, txt: r.estimativaTxt || null, id: r.id || null };
     });
@@ -1191,8 +1294,8 @@ function iniciar() {
       if (b === 'compacto') alternarCompacto();
       else if (b === 'recolher') alternarRecolhido(true);
       else if (b === 'abrir') alternarRecolhido(false);
-      else if (b === 'aba:atos' || b === 'aba:precos') trocarAba(b.slice(4));
-      else if (b === 'ler-tela') lerTudo();
+      else if (b === 'aba:atos' || b === 'aba:precos') { const doIcone = cfg.recolhido; trocarAba(b.slice(4)); if (doIcone && b === 'aba:precos') comecarVisita(); else fimVisita(); }
+      else if (b === 'teclas') abrirTeclas();
       else if (b === 'tela-parar') pararTudo();
       else if (b.startsWith('trade:') && !MODO_PRINT) abrirTrade(b.slice(6));
     });
@@ -1224,7 +1327,7 @@ function iniciar() {
           (async () => {
             const linhas = JSON.parse(fs.readFileSync(path.resolve(RAIZ, teste.rotulos.linhas), 'utf8'));
             const itens = (await preco.precosNaTela(linhas, (teste.rotulos.altura || 1080) / 1080)).filter((x) => x.pos);
-            win.webContents.send('tela', { itens, naTela: itens.length, seguindo: true });
+            win.webContents.send('tela', { itens, naTela: itens.length, mostrando: true });
             const W = teste.rotulos.largura || 1920, H = teste.rotulos.altura || 1080;
             // mesma conta do app de verdade: a janela só no pedaço da lista; o fundo é o print recortado nesse pedaço
             const { area, zoom, px, py, lista } = layoutRotulos(itens, { x: 0, y: 0, width: W, height: H });
@@ -1300,10 +1403,9 @@ function iniciar() {
       if (arg('sair-em')) setTimeout(() => app.quit(), +arg('sair-em') * 1000);
       setInterval(lerNovo, 400);
       setInterval(checarJogo, 4000);
-      setInterval(ocrPedir, 2500);
       vigiarClipboard();
       carregarLigas();
-      if (app.isPackaged) { setTimeout(verVersao, 20000); setInterval(verVersao, 12 * 3600000); }
+      if (app.isPackaged) { setTimeout(verVersao, 20000); setInterval(verVersao, 3 * 3600000); }
       preco.carregarTroca().catch(() => {}); // já deixa os preços do poe.ninja prontos pro 1º Ctrl+C
     });
 
@@ -1313,13 +1415,14 @@ function iniciar() {
     tray.on('click', alternarVisivel);
     montarMenu();
 
-    atalhos = {
-      'CommandOrControl+Shift+O': alternarVisivel,
-      'CommandOrControl+Shift+M': () => travar(!mover),
-      'CommandOrControl+Shift+C': alternarCompacto,
-      'CommandOrControl+Shift+Right': () => win.webContents.send('navegar', 1),
-      'CommandOrControl+Shift+Left': () => win.webContents.send('navegar', -1),
-      'CommandOrControl+Shift+E': atalhoExpedicao, // preço ao lado de cada linha da lista da Expedição
+    atalhos = { // a tecla de cada um está em teclas.js (e a escolhida, em cfg.teclas)
+      precos: umaPorAperto(lerTudo), // preços da Expedição, do Ritual e do inventário (uma foto por aperto)
+      missoes: umaPorAperto(lerMissoes), // o painel de missões (uma foto por aperto)
+      mostrar: alternarVisivel,
+      mover: () => travar(!mover),
+      compacto: alternarCompacto,
+      anterior: () => win.webContents.send('navegar', -1),
+      proxima: () => win.webContents.send('navegar', 1),
     };
     atualizarAtalhos();
     win.on('moved', () => { if (mover) { const [x, y] = win.getPosition(); cfg.x = x; cfg.y = y; salvarCfg(); } });

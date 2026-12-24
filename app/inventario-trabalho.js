@@ -4,8 +4,9 @@
 // Windows espera o gancho e o MOUSE TRAVA. Aqui o trabalho pesado não atrapalha o mouse (21/12/2026).
 // Conversa com o main.js por mensagens:
 //   main → aqui: { tipo: 'ler', id, arquivo, w, h, g, ox, oy, semBaixo, rapido } (arquivo = pixels BGRA crus da foto da grade;
-//   rapido = só diz se o inventário ainda está aberto, sem reconhecer as casas: é o que roda 4 vezes por segundo)
-//   aqui → main: { tipo: 'lido', id, aberto, casas, vazias } ou { tipo: 'lido', id, erro }
+//   rapido = só diz se o inventário está aberto na foto, sem reconhecer as casas)
+//   (com "grades" no lugar de "g": a janela do Ritual; vale a grade que estiver na foto, e ela volta em "g")
+//   aqui → main: { tipo: 'lido', id, aberto, casas, vazias, g } ou { tipo: 'lido', id, erro }
 //   aqui → main: { tipo: 'texto', k, w, h, esc, bgra } (ler os números das pilhas no leitor do Windows) → { tipo: 'texto', k, linhas }
 //   aqui → main: { tipo: 'buscar', k, url, headers } (baixar ícone/lista do site oficial pelo navegador do Electron) → { tipo: 'buscar', k, ok, status, buf }
 'use strict';
@@ -47,10 +48,12 @@ parentPort.on('message', async (msg) => {
     if (px.length < msg.w * msg.h * 4) throw new Error('foto incompleta');
     for (let o = 0; o < px.length; o += 4) { const b = px[o]; px[o] = px[o + 2]; px[o + 2] = b; } // BGRA → RGBA
     if (msg.rapido) { parentPort.postMessage({ tipo: 'lido', id: msg.id, aberto: invMod.inventarioAberto({ w: msg.w, h: msg.h, px }, msg.g, msg.ox, msg.oy), rapido: true }); return; }
-    const r = await inv.lerInventario({ img: { w: msg.w, h: msg.h, px }, g: msg.g, ox: msg.ox, oy: msg.oy, lerTexto, semBaixo: new Set(msg.semBaixo || []) });
+    const g = msg.grades ? invMod.acharRitual({ w: msg.w, h: msg.h, px }, msg.grades, msg.ox, msg.oy) : msg.g;
+    if (!g) { parentPort.postMessage({ tipo: 'lido', id: msg.id, aberto: false }); return; }
+    const r = await inv.lerInventario({ img: { w: msg.w, h: msg.h, px }, g, ox: msg.ox, oy: msg.oy, lerTexto, semBaixo: new Set(msg.semBaixo || []) });
     // sem os preços (o main põe, com o poe.ninja que ele já tem carregado); sig = os pixels do número, não precisa
     const casas = (r.itens || []).map(({ sig, ...c }) => c);
-    parentPort.postMessage({ tipo: 'lido', id: msg.id, aberto: !!r.aberto, casas, vazias: [...(r.vazias || [])] });
+    parentPort.postMessage({ tipo: 'lido', id: msg.id, aberto: !!r.aberto, casas, vazias: [...(r.vazias || [])], g });
   } catch (e) {
     parentPort.postMessage({ tipo: 'lido', id: msg.id, erro: e.message });
   }

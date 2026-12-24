@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const pt = require('./idioma-pt.js');
 
-const UA = 'OlhoDeGato/1.0';
+const UA = `OlhoDeGato/${require('../package.json').version} (+https://github.com/lbfpalmieri/olho-de-gato)`;
 const NINJA = 'https://poe.ninja/poe2/api';
 const TRADE = 'https://www.pathofexile.com/api/trade2';
 const TRADE_PT = 'https://br.pathofexile.com/api/trade2'; // a mesma lista de mods, em português
@@ -528,20 +528,21 @@ function criar(opcoes = {}) {
   }
 
   // a busca automática do Ctrl+C: no máximo 2 buscas por item (menos buscas = longe do bloqueio do trade).
-  // Tentativa 0: todos os mods a 85% do valor. 1 (só se a 0 não achou nada): todos menos dois, a 70%.
+  // Tentativa 0: todos os mods a 90% do valor (pedido dos comentários, 23/12: com 85% e 70% vinha item bem mais fraco).
+  // 1 (só se a 0 não achou nada): 80% do valor, faltando no máximo 1 mod (2 se o item tem 5 ou mais).
   async function buscarNoTrade(item) {
     const prep = await prepararItem(item);
     const n = prep.nMods;
     let r = null;
     for (let tentativa = 0; tentativa < 2; tentativa++) {
-      const f = [0.85, 0.7][tentativa];
-      const precisa = tentativa === 0 ? null : Math.max(1, n - 2);
+      const f = [0.9, 0.8][tentativa];
+      const precisa = tentativa === 0 ? null : Math.max(1, n - (n >= 5 ? 2 : 1));
       const estados = prep.filtros.map((x) => (x.tipo === 'ilvl' ? { ativo: tentativa === 0, min: x.v }
         : { ativo: true, min: x.tipo === 'eq' ? Math.floor(x.v * f) : arred(x.v == null ? null : x.v * f) }));
       r = await executar(prep, estados, precisa);
       r.tentativa = tentativa;
       r.regra = prep.ehBase ? (tentativa === 0 && prep.item.nivelItem ? `base normal, nível ${prep.item.nivelItem} ou mais` : 'base normal, qualquer nível')
-        : tentativa === 0 ? 'parecidos (85% de cada valor)' : `com ${precisa} de ${n} mods (${Math.round(f * 100)}% de cada valor)`;
+        : tentativa === 0 ? 'parecidos (90% de cada valor)' : `com ${precisa} de ${n} mods (${Math.round(f * 100)}% de cada valor)`;
       if (r.total > 0 || (n === 0 && !(prep.ehBase && prep.item.nivelItem))) break;
     }
     return r;

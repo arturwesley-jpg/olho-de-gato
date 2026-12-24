@@ -8,8 +8,6 @@ let previa = null;
 let previaTimer = null;
 let ultimaChave = '';
 let ehPrint = false;
-let ocrLigado = false;
-let ocrUltimo = 0;
 // progresso do personagem: feitos[id] = 'm' (você marcou), 'o' (o jogo mostrou), 0 (você desmarcou)
 let prog = { feitos: {}, atual: {} };
 let persoCarregado = undefined;
@@ -206,7 +204,6 @@ const parecido = (a, b) => a.trim() === b.trim() || (Math.abs(a.length - b.lengt
 // (aba do Ato 5) ou uma missão que ficou aberta ainda mostram missões do Ato 5. Chave de cada missão: "ato:missão".
 function aoOcr(d) {
   if (ehPrint && !d) return;
-  ocrUltimo = Date.now();
   const linhas = (d && d.linhas) || [];
   const esc1080 = (d && d.escala) || 1; // altura da tela do jogo / 1080 (as distâncias abaixo são de 1080p)
   const r = acharArea(est.area, est.nome);
@@ -215,7 +212,8 @@ function aoOcr(d) {
     for (const [q, m] of Object.entries(ato.missoes || {})) titulos.push([`${n}:${q}`, norm(m.nome)]);
     for (const ig of ato.ignorar || []) ignorar.push(norm(ig));
   }
-  if (!titulos.length || !linhas.length) { subApp(); return; }
+  const naoAchei = () => { if (!ehPrint) toast('<b>Missões</b><br>Não achei a lista de missões na tela. Ela fica embaixo do minimapa, e o jogo precisa estar em inglês.', 'dica', 7000); };
+  if (!titulos.length || !linhas.length) { naoAchei(); return; }
 
   // separa o texto por missão: cada passo fica logo embaixo do título da missão.
   // Só aceita linha com cara de objetivo (começa com verbo) ou a continuação dela (linha quebrada logo abaixo):
@@ -237,6 +235,8 @@ function aoOcr(d) {
     textos[atualQ] = (textos[atualQ] || ' ') + n.trim() + ' ';
     ultimoY = l.y; ultimaAceita = true;
   }
+  if (!abertas.size) { naoAchei(); return; }
+  if (!ehPrint) toast(`<b>Missões lidas</b><br>${abertas.size === 1 ? '1 missão na tela' : `${abertas.size} missões na tela`}: o guia foi atualizado.`, 'dica', 4000);
 
   const novas = [];
   let mudou = false;
@@ -573,17 +573,18 @@ function bolha(p) {
 
 function subApp() {
   const s = $('sub-app');
-  const lendo = aba === 'atos' && ocrLigado && Date.now() - ocrUltimo < 12000;
-  s.textContent = aba === 'precos' ? 'Path of Exile 2 · preços' : lendo ? 'lendo as missões da tela' : 'Path of Exile 2 · campanha';
-  s.classList.toggle('lendo', lendo);
+  s.textContent = aba === 'precos' ? 'Path of Exile 2 · preços' : 'Path of Exile 2 · campanha';
 }
 
+// as teclas em uso (dá pra trocar no botão do teclado, no alto do painel)
+let tc = { precos: 'Ctrl+Shift+E', missoes: 'Ctrl+Shift+Q', mover: 'Ctrl+Shift+M' };
+window.olho.aoTeclas((d) => { tc = { ...tc, ...d }; render(false); });
 function rodape() {
   const r = $('rodape');
   if (aba === 'precos' && !modo.mover) {
     r.innerHTML = '<b>Ctrl+C</b> em cima do item no jogo · <b>arraste</b> pelo topo';
   } else if (modo.mover) {
-    r.innerHTML = '<b>Modo mover</b>: arraste pelo olho lá em cima. <b>Ctrl+Shift+M</b> trava aqui.';
+    r.innerHTML = '<b>Modo mover</b>: arraste pelo olho lá em cima. <b>' + esc(tc.mover) + '</b> trava aqui.';
   } else if (modo.compacto) {
     r.innerHTML = '<b>Arraste</b> pelo topo · <b>clique</b> numa tarefa pra marcar';
   } else {
@@ -755,9 +756,36 @@ function ajusteDe(p) {
   if (ajuste.origem !== p) {
     ajuste.origem = p;
     ajuste.linhas = p.filtros.map((f) => ({ ativo: f.ativo !== false, min: f.min }));
-    ajuste.buscando = false; ajuste.erro = null;
+    ajuste.buscando = false; ajuste.erro = null; ajuste.pct = 0;
   }
   return ajuste;
+}
+// a porcentagem da busca, igual pra todos os mods (pedido dos comentários, 23/12): 50 a 100, de 5 em 5
+const PCTS = [50, 60, 70, 80, 90, 100];
+const temPct = (f) => f.v > 0 && f.tipo !== 'ilvl';
+const pctRedondo = (x) => Math.max(50, Math.min(100, Math.round(x / 5) * 5));
+function pctAtual(a, p) {
+  if (a.pct) return a.pct;
+  const r = p.filtros.map((f, i) => (temPct(f) && a.linhas[i].min > 0 ? (a.linhas[i].min / f.v) * 100 : 0)).filter(Boolean).sort((x, y) => x - y);
+  return r.length ? pctRedondo(r[r.length >> 1]) : 0;
+}
+function barraPct(a, p) {
+  const v = pctAtual(a, p);
+  if (!v) return '';
+  const x = (v - 50) * 2;
+  return `<div class="aj-pct">pelo menos <b>${v}%</b> do valor de cada mod</div>`
+    + `<div class="aj-barra clic" data-barra="1"><div class="aj-trilho"><span class="aj-cheio" style="width:${x}%"></span><span class="aj-pino" style="left:${x}%"></span></div>`
+    + `<div class="aj-marcas">${PCTS.map((n) => `<span${n === v ? ' class="on"' : ''}>${n}</span>`).join('')}</div></div>`;
+}
+function porPct(n) {
+  const p = precoAtual, a = ajusteDe(p);
+  if (!a || a.buscando) return;
+  a.pct = pctRedondo(n);
+  p.filtros.forEach((f, i) => {
+    if (temPct(f)) a.linhas[i].min = f.tipo === 'eq' ? Math.floor((f.v * a.pct) / 100) : arredMin((f.v * a.pct) / 100, f.v);
+  });
+  a.erro = null;
+  render(false);
 }
 function editorFiltro(p) {
   const a = ajusteDe(p);
@@ -768,6 +796,7 @@ function editorFiltro(p) {
   }
   let h = '<div class="aj">';
   h += `<div class="aj-dica">${p.total ? 'Ligue, desligue ou mude o mínimo de cada mod' : 'Nada parecido: desligue ou abaixe alguns mods'} e clique em <b>Buscar de novo</b>.</div>`;
+  h += barraPct(a, p);
   p.filtros.forEach((f, i) => {
     const l = a.linhas[i];
     const valor = l.min == null ? 'qualquer' : numBR(l.min, 2);
@@ -778,7 +807,7 @@ function editorFiltro(p) {
   });
   const txtBusca = !a.buscando ? 'Buscar de novo' : a.esperaAte > Date.now() ? textoEspera(a.esperaAte) : a.fila ? `na fila do trade (${a.fila} na frente)…` : 'buscando…';
   h += `<div class="aj-acoes"><span class="p-botao clic${a.buscando ? ' lendo' : ''}${a.buscando && a.esperaAte > Date.now() ? ' buscando" data-ate="' + a.esperaAte : ''}" data-aj="buscar">${esc(txtBusca)}</span></div>`;
-  h += '<div class="aj-mais"><span class="clic" data-aj="todos">abaixar tudo 10%</span> · <span class="clic" data-aj="voltar">voltar ao original</span> · <span class="clic" data-aj="fechar">fechar</span></div>';
+  h += '<div class="aj-mais"><span class="clic" data-aj="voltar">voltar ao original</span> · <span class="clic" data-aj="fechar">fechar</span></div>';
   if (a.erro) h += `<div class="p-erro">${esc(a.erro)}</div>`;
   return `${h}</div>`;
 }
@@ -801,8 +830,7 @@ function acaoAjuste(cmd) {
   else if (c === 'x' && l) l.ativo = !l.ativo;
   else if (c === 'm' && l) mudarMin(a, f, l, -1);
   else if (c === 'p' && l) mudarMin(a, f, l, +1);
-  else if (c === 'todos') a.linhas.forEach((x, k) => { if (x.ativo && x.min != null) x.min = arredMin(x.min * 0.9, p.filtros[k].v); });
-  else if (c === 'voltar') a.linhas = a.original.map((x) => ({ ...x }));
+  else if (c === 'voltar') { a.linhas = a.original.map((x) => ({ ...x })); a.pct = 0; }
   else if (c === 'buscar') { buscarDeNovo(a); return; }
   a.erro = null;
   render(false);
@@ -818,16 +846,17 @@ async function buscarDeNovo(a) {
   aoPreco({ estado: 'ok', ...r });
 }
 
-// ---------- ler a tela (lista da Expedição): o preço aparece ao lado de cada linha, no jogo ----------
+// ---------- ler a tela (Expedição, Ritual, inventário): o preço aparece em cima do jogo ----------
 function cartaoTela(curto) {
   const t = telaAtual || {};
-  const botao = t.lendo ? 'lendo a tela…' : t.seguindo || invAtual ? 'Tirar os preços da tela' : 'Ler os preços da tela';
-  let corpo = `<div class="centro"><span class="p-botao clic${t.lendo ? ' lendo' : ''}" data-ler="1">${botao}</span></div>`;
+  // ler é só pela tecla (uma leitura por aperto): aqui o botão só tira os preços da tela
+  let corpo = t.lendo ? '<p class="p-sub">lendo a tela…</p>'
+    : t.mostrando || invAtual ? '<div class="centro"><span class="p-botao clic" data-ler="1">Tirar os preços da tela</span></div>' : '';
   if (t.erro) corpo += `<p class="p-erro">${esc(t.erro)}</p>`;
   else if (t.itens) {
     const vistos = new Set();
     const itens = t.itens.filter((x) => { const k = `${x.qtd}x ${x.nome}`; if (vistos.has(k)) return false; vistos.add(k); return true; });
-    if (t.seguindo) corpo += '<p class="p-sub tela-ok">preço ao lado de cada linha · segue a lista enquanto ela estiver aberta</p>';
+    if (t.mostrando) corpo += `<p class="p-sub tela-ok">${t.ritual ? `Ritual: preço em cima de cada recompensa · mudou a janela? aperte ${esc(tc.precos)} de novo` : `preço ao lado de cada linha · rolou a lista? aperte ${esc(tc.precos)} de novo`}</p>`;
     corpo += itens.length
       ? `<ol class="p-tab tela">${itens.slice(0, curto ? 3 : 8).map((x, i) => `<li class="${i === 0 ? 'melhor' : ''}"><span>${x.qtd > 1 ? `${x.qtd}x ` : ''}${esc(x.nome)}</span><b>${esc(x.txt)}</b></li>`).join('')}</ol>`
       : invAtual ? '' : '<p class="p-sub">não achei nome de item com preço na tela</p>';
@@ -835,13 +864,13 @@ function cartaoTela(curto) {
   // inventário aberto: o que o desenho reconheceu (moeda, runa...) e o total
   if (invAtual) {
     const it = invAtual.itens || [];
-    corpo += `<p class="p-sub tela-ok">inventário: preço em cima de cada casa · some quando ele fecha${invAtual.marcas ? ` · ${invAtual.marcas} pelo Ctrl+C` : ''}</p>`;
+    corpo += `<p class="p-sub tela-ok">inventário: preço em cima de cada casa · sai sozinho${invAtual.marcas ? ` · ${invAtual.marcas} pelo Ctrl+C` : ''}</p>`;
     if (it.length) {
       corpo += `<ol class="p-tab tela">${it.slice(0, curto ? 3 : 6).map((x, i) => `<li class="${i === 0 ? 'melhor' : ''}"><span>${x.qtd > 1 ? `${x.qtd}x ` : ''}${esc(x.nome)}</span><b>${esc(x.txt)}</b></li>`).join('')}</ol>`;
       if (it.length > 1 && invAtual.totalTxt) corpo += `<p class="p-sub">total: <b>${esc(invAtual.totalTxt)}</b></p>`;
     } else if (!invAtual.marcas) corpo += '<p class="p-sub">nenhuma moeda ou runa reconhecida: item raro é no Ctrl+C</p>';
   }
-  return cartao('c-tela', '', 'PREÇOS NA TELA', corpo, '', 'abra a lista da Expedição ou o inventário e aperte Ctrl+Shift+E no jogo · o mais valioso fica dourado');
+  return cartao('c-tela', '', 'PREÇOS NA TELA', corpo, '', `abra a lista da Expedição, a janela do Ritual ou o inventário e aperte ${esc(tc.precos)} no jogo · o mais valioso fica dourado`);
 }
 function cartaoTabela() {
   const chips = categorias.map((c) => `<span class="cat clic${c.id === catAtual ? ' ativa' : ''}" data-cat="${esc(c.id)}">${esc(c.rotulo)}</span>`).join('');
@@ -874,7 +903,7 @@ function renderPrecos(animar) {
       'No jogo, passe o mouse em cima do item.',
       'Aperte **Ctrl+C**: o preço aparece aqui na hora.',
       'Moeda, runa, ômen, essência e único: preço do **poe.ninja**. Item raro: busca no **site de trade** com os mods dele.',
-      'Com o **inventário** aberto, **Ctrl+Shift+E** põe o preço em cima de cada moeda e runa. O Ctrl+C num item deixa o preço em cima dele.',
+      `Com o **inventário** ou a janela do **Ritual** abertos, **${tc.precos}** põe o preço em cima de cada moeda, runa e ômen. O Ctrl+C num item deixa o preço em cima dele.`,
     ], true));
   }
   // a Expedição aparece também no modo compacto (é o que mais se usa jogando)
@@ -951,12 +980,22 @@ function aoPreco(p) {
 }
 function aoTela(d) {
   if (!d) return;
-  // "fim": parou de acompanhar a lista (você tirou os preços ou o jogo saiu da frente); a última lista fica no painel
-  telaAtual = d.fim ? (telaAtual ? { ...telaAtual, seguindo: false, lendo: false } : null) : d;
+  // "fim": os preços saíram da tela (o tempo passou, você tirou ou o jogo saiu da frente); a última lista fica no painel
+  telaAtual = d.fim ? (telaAtual ? { ...telaAtual, mostrando: false, lendo: false } : null) : d;
+  guardarAvisos();
   if (aba === 'precos') render(false);
 }
 
 // ---------- avisos ----------
+// Os avisos saem da frente durante a foto e enquanto a lista está com os preços: um deles tapava as primeiras linhas da
+// Expedição, na foto e na tela. Depois voltam. Aviso novo (ex.: o preço do Ctrl+C) aparece normal.
+let tirandoFoto = false;
+function guardarAvisos() {
+  const guardar = tirandoFoto || !!(telaAtual && (telaAtual.lendo || telaAtual.mostrando));
+  for (const t of $('toasts').children) t.classList.toggle('guardado', guardar);
+  medir();
+}
+window.olho.aoFoto((sim) => { tirandoFoto = !!sim; guardarAvisos(); });
 function toast(html, cls, ms) {
   const t = document.createElement('div');
   t.className = `toast ${cls || ''}`;
@@ -1003,22 +1042,23 @@ function medir() {
   requestAnimationFrame(() => {
     ajustarDensidade();
     const raiz = $('raiz'), ts = $('toasts');
+    const temAviso = !!ts.querySelector('.toast:not(.guardado)');
     if (modo.recolhido) {
       // recolhido: o aviso aparece AO LADO do olho, na altura dele (o olho não sai do lugar), e o olho olha pra ele
       const b = $('bolha').getBoundingClientRect(), r0 = raiz.getBoundingClientRect();
       ts.style.left = `${Math.round(b.right - r0.left + 12)}px`;
       ts.style.top = `${Math.round(Math.max(0, b.top - r0.top + b.height / 2 - ts.offsetHeight / 2))}px`;
-      $('bolha').style.setProperty('--olhar', ts.children.length ? '7px' : '0px');
+      $('bolha').style.setProperty('--olhar', temAviso ? '7px' : '0px');
     } else {
       const topo = $('cabeca-area').getBoundingClientRect().bottom - raiz.getBoundingClientRect().top + 4;
       ts.style.top = `${Math.round(topo)}px`;
       ts.style.left = '';
       $('bolha').style.setProperty('--olhar', '0px');
     }
-    const alt = Math.max(raiz.offsetHeight, ts.children.length ? ts.offsetTop + ts.offsetHeight + 6 : 0);
+    const alt = Math.max(raiz.offsetHeight, temAviso ? ts.offsetTop + ts.offsetHeight + 6 : 0);
     if (window.olho) window.olho.altura(alt + 2);
     // a parte da janela que aparece de verdade (recolhido = só a bolinha): o "ler a tela" só tapa isso
-    const larg = Math.max(raiz.offsetWidth, ts.children.length ? ts.offsetLeft + ts.offsetWidth : 0);
+    const larg = Math.max(raiz.offsetWidth, temAviso ? ts.offsetLeft + ts.offsetWidth : 0);
     if (window.olho && window.olho.caixa) window.olho.caixa(Math.ceil(larg) + 4, alt + 2);
   });
 }
@@ -1072,6 +1112,8 @@ document.addEventListener('mouseup', (e) => {
   if (perto(e, '#bolha')) { window.olho.botao('abrir'); return; }
   const ab = perto(e, '[data-aba]');
   if (ab) { if (ab.dataset.aba !== aba) window.olho.botao(`aba:${ab.dataset.aba}`); return; }
+  const barra = perto(e, '[data-barra]');
+  if (barra) { const r = barra.querySelector('.aj-trilho').getBoundingClientRect(); porPct(50 + ((e.clientX - r.left) / r.width) * 50); return; }
   const aj = perto(e, '[data-aj]');
   if (aj) { acaoAjuste(aj.dataset.aj); return; }
   if (perto(e, '[data-detalhe]')) {
@@ -1084,7 +1126,7 @@ document.addEventListener('mouseup', (e) => {
   if (tr) { window.olho.botao(`trade:${tr.dataset.trade}`); return; }
   const ct = perto(e, '[data-cat]');
   if (ct) { catAtual = ct.dataset.cat; carregarTabela(); render(false); return; }
-  if (perto(e, '[data-ler]')) { if (!(telaAtual && telaAtual.lendo)) window.olho.botao((telaAtual && telaAtual.seguindo) || invAtual ? 'tela-parar' : 'ler-tela'); return; }
+  if (perto(e, '[data-ler]')) { window.olho.botao('tela-parar'); return; }
   const hs = perto(e, '[data-hist]');
   if (hs) { const p = historico[+hs.dataset.hist]; if (p) { historico = [p, ...historico.filter((h) => h !== p)]; precoAtual = p; render(true); } return; }
   const fx = perto(e, '[data-faltou]');
@@ -1167,10 +1209,10 @@ window.olho.aoInventario((d) => {
 });
 window.olho.aoAviso((msg, ms) => toast(`<b>Olho de Gato</b><br>${esc(msg)}`, 'dica', ms || 14000));
 // Ctrl+Shift+E com o painel fechado ou na aba Atos: se não achou a lista, avisa (senão parece que não fez nada)
-window.olho.aoTelaAviso((msg) => { if (!(aba === 'precos' && !modo.recolhido)) toast(`<b>Expedição</b><br>${esc(msg)}`, 'dica', 6000); });
+window.olho.aoTelaAviso((msg) => { if (!(aba === 'precos' && !modo.recolhido)) toast(`<b>Preços na tela</b><br>${esc(msg)}`, 'dica', 6000); });
 window.olho.inicio().then(async (s) => {
   ehPrint = !!s.print;
-  ocrLigado = !!s.ocr;
+  tc = { ...tc, ...s.teclas };
   if (s.espaco) espaco = s.espaco;
   aba = s.aba || 'atos';
   categorias = s.categorias || [];

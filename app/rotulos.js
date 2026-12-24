@@ -74,15 +74,17 @@ function minDe(f, pct) {
 function abrirCaixa(k) {
   const aj = dados.get(k);
   if (!aj) return;
-  // começa na % que a busca automática usou (85%, ou 70% se ela teve que afrouxar)
+  // começa na % que a busca automática usou (90%, ou 80% se ela teve que afrouxar)
   const r = aj.filtros.filter((f) => f.ativo && f.tipo !== 'ilvl' && f.v > 0 && f.min != null).map((f) => f.min / f.v).sort((a, b) => a - b);
-  const pct = r.length ? Math.max(50, Math.min(100, Math.round((r[Math.floor(r.length / 2)] * 100) / 5) * 5)) : 85;
+  const pct = r.length ? Math.max(50, Math.min(100, Math.round((r[Math.floor(r.length / 2)] * 100) / 5) * 5)) : 90;
+  window.olho.caixaInv(true);
   aberta = { k, pct, ativos: aj.filtros.map((f) => f.ativo !== false), buscando: false, esperaAte: 0, fila: 0, res: null, erro: null };
   ultimo = ''; // o preço da casa ganha o destaque "editando"
   desenharCaixa();
 }
 function fecharCaixa() {
   aberta = null;
+  window.olho.caixaInv(false);
   caixinha.hidden = true;
   caixinha.innerHTML = '';
   ultimo = '';
