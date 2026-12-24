@@ -1,0 +1,23 @@
+[General]
+Order=b7d2f1a9-4c3e-4a8b-9d10-olhogato0001
+
+[b7d2f1a9-4c3e-4a8b-9d10-olhogato0001]
+Description=Olho de Gato overlay acima do jogo
+above=true
+aboverule=2
+abovestrict=false
+abovestrictrule=2
+layer=7
+layerrule=2
+acceptfocus=true
+acceptfocusrule=2
+decorationpolicy=none
+decorationpolicyrule=2
+skippager=true
+skippagerrule=2
+skiptaskbar=true
+skiptaskbarrule=2
+types=1
+wmclass=olho-de-gato
+wmclasscomplete=false
+wmclassmatch=1
