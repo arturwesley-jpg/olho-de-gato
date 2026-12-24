@@ -17,6 +17,7 @@ const os = require('os');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
+const lugares = require('./lugar');
 const LARGURA = 410;
 const PAGINA = 'https://github.com/lbfpalmieri/olho-de-gato/releases/latest';
 const TERMOS = 1; // versão dos termos de uso (TERMOS.md). Mudou o texto pra valer? Some 1: todo mundo vê e aceita de novo
@@ -116,9 +117,14 @@ function iniciar() {
   // soVisivel = só o que aparece (recolhido, a janela é maior que a bolinha)
   function tapar(soVisivel) {
     if (!win || win.isDestroyed() || !win.isVisible()) return null;
-    const b = win.getBounds();
-    if (soVisivel && caixaVisivel) { b.width = Math.min(b.width, Math.ceil(caixaVisivel.w)); b.height = Math.min(b.height, Math.ceil(caixaVisivel.h)); }
-    return screen.dipToScreenRect(win, b);
+    return screen.dipToScreenRect(win, soVisivel ? aVista() : win.getBounds());
+  }
+  // o pedaço da janela que aparece de verdade (recolhido, ela é maior que a bolinha e o resto é transparente)
+  function aVista() {
+    const b = win.getBounds(), c = caixaVisivel;
+    if (!c) return b;
+    const x = b.x + Math.floor(c.x), y = b.y + Math.floor(c.y);
+    return { x, y, width: Math.max(1, Math.min(b.x + b.width - x, Math.ceil(c.w))), height: Math.max(1, Math.min(b.y + b.height - y, Math.ceil(c.h))) };
   }
   // tamanho do painel (menu): 1 = normal
   const tamanho = () => (MODO_PRINT ? 1 : Math.max(0.7, Math.min(2, +cfg.tamanho || 1)));
@@ -478,7 +484,7 @@ function iniciar() {
     areaJogo = a;
     dbg2(`area do jogo ${a.x} ${a.y} ${a.width} ${a.height}`);
     // primeira vez: o painel nasce no monitor em que o jogo está
-    if (typeof cfg.x !== 'number' && win && !win.isDestroyed() && !mover && !arrasto) { const p = posInicial(); win.setPosition(p.x, p.y); }
+    if (typeof cfg.x !== 'number' && win && !win.isDestroyed() && !mover && !arrasto) { topoAberto = null; mandarModo(); }
   }
   function achouExe(exe) {
     const c = path.join(path.dirname(exe), 'logs', 'Client.txt');
@@ -567,7 +573,7 @@ function iniciar() {
     }
     if (novWin.webContents.isLoading()) return;
     if (!novWin.isVisible()) {
-      const J = jogoPx(), e = Math.min(escalaDe(J), J.width / (NOV_L + 40));
+      const J = jogoPx(), e = Math.min(escalaDe(J), J.width / (NOV_L + 40), J.height / (NOV_A + 80));
       porNoLugar(novWin, encaixar({ x: J.x + (J.width - NOV_L * e) / 2, y: J.y + 60 * e, width: NOV_L * e, height: NOV_A * e }, e));
       novWin.showInactive(); novWin.setAlwaysOnTop(true, 'screen-saver');
     }
@@ -886,11 +892,8 @@ function iniciar() {
   // a janela cobre só a grade do inventário. g e J (a área do jogo) em pixels da tela. Devolve o lugar da janela e
   // cada preço dentro dela.
   function layoutInv(itens, marcas, g, J) {
-    const e = escalaDe(J), M = 6 * e;
-    // a janela cobre a grade e sobra espaço à esquerda e acima dela pra caixinha da busca detalhada (o resto é
-    // transparente e deixa o mouse passar)
-    const x0 = Math.max(J.x, g.x - 340 * e), y0 = Math.max(J.y, g.y - 170 * e);
-    const lugar = encaixar({ x: x0, y: y0, width: g.x + g.s * g.colunas + M - x0, height: g.y + g.s * g.linhas + M - y0 }, e);
+    const e = escalaDe(J);
+    const lugar = encaixar(lugares.areaInv(J, g, e), e);
     const s = g.s / e; // o lado da casa, dentro da página
     // casa com preço do Ctrl+C: vale o dele (leu o item inteiro), não o do desenho
     const casas = [
@@ -942,30 +945,52 @@ function iniciar() {
     return { x, y };
   }
 
-  // altura livre do topo da janela até a faixa de baixo da tela, onde o PoE2 põe o globo de vida,
-  // os frascos e as habilidades (os ~20% de baixo). O painel nunca desce sobre eles.
-  function espacoLivre() { return Math.round(espacoNaTela() / tamanho()); } // em pixels da página (o painel pode ter zoom)
-  function espacoNaTela() {
-    if (!win) return 800;
-    const wa = screen.getDisplayMatching(win.getBounds()).workArea;
-    const topo = typeof cfg.y === 'number' ? cfg.y : posInicial().y;
-    const reserva = Math.round(wa.height * 0.2);
-    return Math.max(380, wa.y + wa.height - reserva - topo);
+  // O lugar da janela (as contas estão no lugar.js). A âncora é o canto que a pessoa escolheu (cfg.x, cfg.y): o painel aberto
+  // sobe ou vai pro lado a partir dela pra caber inteiro, e o olho recolhido fica sempre nela.
+  let posOlho = { dx: 0, dy: 0 }, painelAberto = false, topoAberto = null, altPagina = 300;
+  function areaDaAncora(a) { return screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) }).workArea; }
+  function folga() {
+    if (MODO_PRINT) { const alto = +(arg('espaco') || 1040) - 8; return { esq: 0, dir: 2000, acima: 0, abaixo: 2000, alto, suave: alto }; }
+    const a = posInicial();
+    return lugares.folgas(areaDaAncora(a), a, tamanho());
+  }
+  function mandarModo(mais) {
+    if (win && !win.isDestroyed()) win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: !!cfg.recolhido, folga: folga(), ...mais });
+  }
+  function porJanela() {
+    if (!win || win.isDestroyed()) return;
+    const b = win.getBounds(), t = tamanho(), alt = Math.max(60, Math.ceil(altPagina * t));
+    const mudar = (n) => { if (Math.abs(b.height - n.height) > 1 || b.width !== n.width || b.x !== n.x || b.y !== n.y) win.setBounds(n); };
+    if (MODO_PRINT) { mudar({ ...b, height: Math.min(alt, 2000) }); return; }
+    if (arrasto) { mudar({ ...b, height: alt }); return; }
+    const a = posInicial(), area = areaDaAncora(a);
+    if (mover) { mudar({ ...b, width: Math.round(LARGURA * t), height: Math.min(alt, area.height - 8) }); return; }
+    const n = lugares.janela(area, a, t, LARGURA, altPagina, posOlho, painelAberto, topoAberto);
+    topoAberto = painelAberto ? n.y : null;
+    mudar(n);
+  }
+  // a pessoa arrastou: a âncora passa a ser onde ela soltou (antes = onde a janela estava; não saiu do lugar, não muda nada)
+  function guardarLugar(antes) {
+    const [x, y] = win.getPosition(), t = tamanho();
+    if (antes && antes[0] === x && antes[1] === y) return;
+    cfg.x = Math.round(x + (painelAberto ? 0 : posOlho.dx * t)); cfg.y = Math.round(y + (painelAberto ? 0 : posOlho.dy * t));
+    topoAberto = null; salvarCfg();
   }
 
+  let lugarAntes = null;
   function travar(valor) {
     mover = valor;
     if (!win) return;
     if (mover) {
+      lugarAntes = win.getPosition();
       win.setIgnoreMouseEvents(false);
       win.setFocusable(true);
     } else {
       win.setIgnoreMouseEvents(true, { forward: true });
       win.setFocusable(false);
-      const [x, y] = win.getPosition();
-      cfg.x = x; cfg.y = y; salvarCfg();
+      guardarLugar(lugarAntes);
     }
-    win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: !!cfg.recolhido, espaco: espacoLivre() });
+    mandarModo();
     atualizarAtalhos();
     if (!mover) mostrarAte = Date.now() + 8000;
     aplicarVisibilidade();
@@ -1001,11 +1026,13 @@ function iniciar() {
   function abrirTeclas() {
     if (MODO_PRINT) return;
     if (tecWin && !tecWin.isDestroyed()) { tecWin.show(); tecWin.focus(); return; }
+    const c = lugares.caber(screen.getPrimaryDisplay().workArea, 480, 618);
     tecWin = new BrowserWindow({
-      width: 480, height: 618, center: true, frame: false, resizable: false, maximizable: false, fullscreenable: false,
+      width: c.width, height: c.height, center: true, frame: false, resizable: false, maximizable: false, fullscreenable: false,
       show: false, backgroundColor: '#17100a', icon: ICONE, title: 'Olho de Gato: teclas de atalho',
       webPreferences: { ...PREF_ROTULOS, partition: 'teclas' },
     });
+    encolher(tecWin, c.zoom);
     tecWin.setAlwaysOnTop(true, 'screen-saver');
     tecWin.on('closed', () => { tecWin = null; atualizarAtalhos(); });
     tecWin.once('ready-to-show', () => { if (tecWin) { tecWin.show(); tecWin.focus(); } });
@@ -1032,12 +1059,12 @@ function iniciar() {
   function aplicarTamanho() {
     if (!win || win.isDestroyed()) return;
     win.webContents.setZoomFactor(tamanho());
-    const b = win.getBounds(), l = Math.round(LARGURA * tamanho());
-    if (b.width !== l) win.setBounds({ ...b, width: l });
+    topoAberto = null;
+    porJanela();
   }
   function trocarTamanho(v) {
     cfg.tamanho = v; salvarCfg(); aplicarTamanho();
-    win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: !!cfg.recolhido, espaco: espacoLivre() });
+    mandarModo();
     montarMenu();
   }
 
@@ -1142,14 +1169,18 @@ function iniciar() {
   }
   // os dois cartões que trancam o programa (versão nova e termos): no meio do monitor do jogo, ou do principal com o jogo fechado
   function mostrarCartao(w) { if (w.isDestroyed()) return; if (w.isMinimized()) w.restore(); w.showInactive(); w.setAlwaysOnTop(true, 'screen-saver'); }
-  function abrirCartao({ pagina, titulo, larg, alt, aoFechar }) {
+  // tela pequena (ou com o Windows ampliado): a janela de tamanho fixo encolhe inteira, em vez de sair cortada
+  function encolher(w, zoom) { if (zoom < 1) w.webContents.on('dom-ready', () => { w.webContents.insertCSS(`html { zoom: ${zoom}; }`).catch(() => {}); }); }
+  function abrirCartao({ pagina, titulo, larg: largN, alt: altN, aoFechar }) {
     const d = (jogoAberto && areaJogo ? screen.getDisplayMatching(screen.screenToDipRect(null, areaJogo)) : screen.getPrimaryDisplay()).workArea;
+    const { zoom, width: larg, height: alt } = lugares.caber(d, largN, altN);
     const w = new BrowserWindow({
-      x: Math.round(d.x + (d.width - larg) / 2), y: Math.round(d.y + Math.max(10, (d.height - alt) * 0.4)), width: larg, height: alt,
+      x: Math.round(d.x + (d.width - larg) / 2), y: Math.round(d.y + Math.max(4, (d.height - alt) * 0.4)), width: larg, height: alt,
       frame: false, transparent: true, resizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
       hasShadow: false, show: false, backgroundColor: '#00000000', icon: ICONE, title: titulo,
       webPreferences: { ...PREF_ROTULOS, partition: 'atualizar', backgroundThrottling: false },
     });
+    encolher(w, zoom);
     w.setAlwaysOnTop(true, 'screen-saver');
     w.on('closed', () => aoFechar(w));
     w.once('ready-to-show', () => mostrarCartao(w));
@@ -1214,13 +1245,13 @@ function iniciar() {
 
   function alternarCompacto() {
     cfg.compacto = !cfg.compacto; salvarCfg();
-    win.webContents.send('modo', { mover, compacto: cfg.compacto, recolhido: !!cfg.recolhido });
+    mandarModo();
     montarMenu();
   }
 
   function alternarRecolhido(v) {
     cfg.recolhido = typeof v === 'boolean' ? v : !cfg.recolhido; salvarCfg();
-    win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: cfg.recolhido });
+    mandarModo();
     montarMenu();
   }
 
@@ -1233,9 +1264,8 @@ function iniciar() {
     const v = visita = { dentro: false, desde: Date.now(), espera: 0 };
     v.t = setInterval(() => {
       if (!win || win.isDestroyed() || cfg.recolhido || mover) { fimVisita(); return; }
-      const b = win.getBounds(), p = screen.getCursorScreenPoint(), t = Date.now();
-      const l = caixaVisivel ? Math.min(b.width, caixaVisivel.w) : b.width, a = caixaVisivel ? Math.min(b.height, caixaVisivel.h) : b.height;
-      const sobre = p.x >= b.x - 10 && p.x < b.x + l + 10 && p.y >= b.y - 10 && p.y < b.y + a + 10;
+      const b = aVista(), p = screen.getCursorScreenPoint(), t = Date.now();
+      const sobre = p.x >= b.x - 10 && p.x < b.x + b.width + 10 && p.y >= b.y - 10 && p.y < b.y + b.height + 10;
       if (sobre) v.dentro = true;
       if (sobre || arrasto) { v.desde = t; return; }
       if (v.espera) { v.desde = t; v.dentro = false; return; } // buscando de novo: espera o preço chegar e dá tempo de ler
@@ -1247,11 +1277,11 @@ function iniciar() {
   let arrasto = null;
   function pararArrasto() {
     if (!arrasto) return;
+    const antes = arrasto.antes;
     clearInterval(arrasto.t); arrasto = null;
     if (!win || win.isDestroyed()) return;
-    const [x, y] = win.getPosition();
-    cfg.x = x; cfg.y = y; salvarCfg();
-    win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: !!cfg.recolhido, espaco: espacoLivre() });
+    guardarLugar(antes);
+    mandarModo();
   }
 
   // as duas funções do painel: "Atos" (campanha) e "Preços" (price check)
@@ -1259,7 +1289,8 @@ function iniciar() {
     cfg.aba = a === 'precos' ? 'precos' : 'atos';
     if (cfg.recolhido) cfg.recolhido = false;
     salvarCfg();
-    if (win && !win.isDestroyed()) win.webContents.send('modo', { mover, compacto: !!cfg.compacto, recolhido: false, aba: cfg.aba, espaco: espacoLivre() });
+    topoAberto = null;
+    mandarModo({ aba: cfg.aba });
     montarMenu();
   }
 
@@ -1314,7 +1345,7 @@ function iniciar() {
         ...ligas.map((l) => ({ label: l.replace(/&/g, '&&'), type: 'radio', checked: !auto && preco.liga() === l, click: () => trocarLiga(l) })),
       ] },
       { label: 'Escolher o Client.txt do jogo…', click: escolherLog },
-      { label: 'Voltar a janela pro canto', click: () => { delete cfg.x; delete cfg.y; salvarCfg(); const p = posInicial(); win.setPosition(p.x, p.y); aplicarVisibilidade(); win.webContents.send('modo', { mover, compacto: !!cfg.compacto, espaco: espacoLivre() }); } },
+      { label: 'Voltar a janela pro canto', click: () => { delete cfg.x; delete cfg.y; salvarCfg(); topoAberto = null; aplicarVisibilidade(); mandarModo(); } },
       { type: 'separator' },
       { label: `Olho de Gato ${VERSAO}`, enabled: false },
       { label: 'Fechar o Olho de Gato', click: () => app.quit() },
@@ -1351,23 +1382,23 @@ function iniciar() {
     if (!MODO_PRINT) win.setIgnoreMouseEvents(true, { forward: true });
     win.loadFile(path.join(__dirname, 'index.html'), AMB.OLHO_DEBUG ? { search: 'debug=1' } : {});
 
-    // a janela cresce com o conteúdo; se passar do fim da tela, sobe (sem salvar a posição)
-    ipcMain.on('altura', (_e, h) => {
-      if (!win || win.isDestroyed() || !isFinite(h)) return;
-      h *= tamanho();
-      const b = win.getBounds();
-      if (arrasto) { const alt = Math.max(60, Math.ceil(h)); if (Math.abs(b.height - alt) > 1) win.setSize(b.width, alt); return; }
-      const wa = screen.getDisplayMatching(b).workArea;
-      const alt = Math.max(60, Math.min(Math.ceil(h), MODO_PRINT ? 2000 : mover ? wa.height - 8 : espacoNaTela()));
-      const yDesejado = typeof cfg.y === 'number' ? cfg.y : posInicial().y;
-      const y = MODO_PRINT ? b.y : Math.max(wa.y + 4, Math.min(yDesejado, wa.y + wa.height - alt - 4));
-      if (Math.abs(b.height - alt) > 1 || (!mover && b.y !== y)) win.setBounds({ x: b.x, y: mover ? b.y : y, width: b.width, height: alt });
+    // a janela cresce com o conteúdo; se passar do fim da tela, sobe (sem mudar a âncora)
+    ipcMain.on('altura', (_e, h, p) => {
+      if (!isFinite(h)) return;
+      altPagina = +h;
+      if (p) {
+        const novo = { dx: +p.dx || 0, dy: +p.dy || 0 };
+        // o aviso abriu ou sumiu no meio do arrasto: a janela compensa, e o olho continua embaixo do mouse
+        if (arrasto && !p.aberto) { arrasto.dx += (novo.dx - posOlho.dx) * tamanho(); arrasto.dy += (novo.dy - posOlho.dy) * tamanho(); }
+        posOlho = novo; painelAberto = !!p.aberto;
+      }
+      porJanela();
     });
     ipcMain.handle('inicio', () => {
       const primeira = !MODO_PRINT && !cfg.jaAbriu; // boas-vindas com o passo a passo, só na primeira vez
       ligarNovidade(); // o recado da atualização, uma vez, quando o jogo estiver na frente
       if (primeira) { cfg.jaAbriu = true; salvarCfg(); mostrarAte = Date.now() + 90000; } // com o jogo fechado, dá tempo de ler
-      return { ...estado, primeira, mover, compacto: !!cfg.compacto, recolhido: !MODO_PRINT && !!cfg.recolhido, print: !!MODO_PRINT, espaco: MODO_PRINT ? +(arg('espaco') || 1040) - 8 : espacoLivre(), aba: MODO_PRINT ? abaDoTeste() : cfg.aba || 'atos', categorias: preco.categorias(), teclas: carasTeclas(), precos: cfg.precos !== false };
+      return { ...estado, primeira, mover, compacto: !!cfg.compacto, recolhido: !MODO_PRINT && !!cfg.recolhido, print: !!MODO_PRINT, folga: folga(), aba: MODO_PRINT ? abaDoTeste() : cfg.aba || 'atos', categorias: preco.categorias(), teclas: carasTeclas(), precos: cfg.precos !== false };
     });
     ipcMain.handle('tabela', async (_e, cat) => {
       try { return await preco.tabela(String(cat || 'Runes')); } catch (e) { return { erro: e.message, itens: [] }; }
@@ -1382,7 +1413,7 @@ function iniciar() {
     ipcMain.handle('teclas', listaTeclas);
     ipcMain.handle('trocar-tecla', (_e, id, nova) => trocarTecla(String(id || ''), String(nova || '')));
     ipcMain.on('fechar-teclas', () => { if (tecWin && !tecWin.isDestroyed()) tecWin.close(); });
-    ipcMain.on('caixa', (_e, c) => { if (c && isFinite(c.w) && isFinite(c.h)) caixaVisivel = { w: Math.max(20, +c.w * tamanho()), h: Math.max(20, +c.h * tamanho()) }; });
+    ipcMain.on('caixa', (_e, c) => { if (c && isFinite(c.w) && isFinite(c.h)) caixaVisivel = { x: (+c.x || 0) * tamanho(), y: (+c.y || 0) * tamanho(), w: Math.max(20, +c.w * tamanho()), h: Math.max(20, +c.h * tamanho()) }; });
     // "Buscar de novo" com o filtro que você ajustou no painel (ligar/desligar mods, mínimo de cada um)
     ipcMain.handle('rebuscar', async (_e, ref, ajustes) => {
       const lista = (Array.isArray(ajustes) ? ajustes : []).slice(0, 40).map((a) => ({ ativo: !!(a && a.ativo), min: a && typeof a.min === 'number' && isFinite(a.min) ? a.min : null }));
@@ -1438,11 +1469,11 @@ function iniciar() {
       if (arrasto) clearInterval(arrasto.t);
       const c = screen.getCursorScreenPoint();
       const [wx, wy] = win.getPosition();
-      const dx = c.x - wx, dy = c.y - wy, ini = Date.now();
-      arrasto = { t: setInterval(() => {
+      const ini = Date.now();
+      arrasto = { antes: [wx, wy], dx: c.x - wx, dy: c.y - wy, t: setInterval(() => {
         if (!win || win.isDestroyed() || Date.now() - ini > 30000) { pararArrasto(); return; }
         const p = screen.getCursorScreenPoint();
-        win.setPosition(p.x - dx, p.y - dy);
+        win.setPosition(Math.round(p.x - arrasto.dx), Math.round(p.y - arrasto.dy));
       }, 12) };
     });
     ipcMain.on('botao', (_e, b) => {
@@ -1582,7 +1613,10 @@ function iniciar() {
       proxima: () => win.webContents.send('navegar', 1),
     };
     atualizarAtalhos();
-    win.on('moved', () => { if (mover) { const [x, y] = win.getPosition(); cfg.x = x; cfg.y = y; salvarCfg(); } });
+    win.on('moved', () => { if (mover) { guardarLugar(lugarAntes); lugarAntes = win.getPosition(); } });
+    // monitor ligado, desligado ou com outra resolução: a janela volta pra dentro da tela
+    let telaMudou = null;
+    for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, () => { clearTimeout(telaMudou); telaMudou = setTimeout(() => { if (!mover && !arrasto) { topoAberto = null; mandarModo(); } }, 600); });
   });
 
   // abrir de novo mostra a janela; "--sair" fecha o que está aberto

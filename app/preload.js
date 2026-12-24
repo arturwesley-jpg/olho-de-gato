@@ -31,8 +31,8 @@ contextBridge.exposeInMainWorld('olho', {
   aoTelaAviso: (f) => ipcRenderer.on('tela-aviso', (_e, d) => f(d)),
   aoInventario: (f) => ipcRenderer.on('inventario', (_e, d) => f(d)),
   aoRebuscarEspera: (f) => ipcRenderer.on('rebuscar-espera', (_e, d) => f(d)),
-  altura: (h) => ipcRenderer.send('altura', h),
-  caixa: (w, h) => ipcRenderer.send('caixa', { w, h }),
+  altura: (h, pos) => ipcRenderer.send('altura', h, pos),
+  caixa: (w, h, x, y) => ipcRenderer.send('caixa', { w, h, x: x || 0, y: y || 0 }),
   interativo: (v) => ipcRenderer.send('interativo', !!v),
   // janela dos preços do inventário: mouse em cima do botão/caixinha da busca detalhada, e o Buscar dela
   interativoInv: (v) => ipcRenderer.send('inv-interativo', !!v),

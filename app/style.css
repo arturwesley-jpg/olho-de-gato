@@ -114,7 +114,7 @@ body.print { background: radial-gradient(circle at 70% 25%, #2e2418 0%, #15100b 
   text-shadow: 0 1px 0 #000, 0 0 10px rgba(200, 150, 70, .35);
   white-space: nowrap;
 }
-.sub-app { font-family: var(--sc); font-size: 11px; color: var(--rotulo); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-app { font-family: var(--sc); font-size: 10.5px; letter-spacing: -.1px; color: var(--rotulo); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-app.lendo { color: var(--missao); opacity: .85; }
 .sub-app.lendo::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 5px 1px 0; border-radius: 50%; background: var(--missao); box-shadow: 0 0 6px var(--missao); animation: lendo 1.6s ease-in-out infinite; }
 @keyframes lendo { 50% { opacity: .25; } }
@@ -244,7 +244,7 @@ body.recolhido .bolha.endgame::after {
 .area-nome {
   position: relative; z-index: 1;
   font-family: var(--sc);
-  font-size: 20px; line-height: 1.05;
+  font-size: 20px; line-height: 1.25; margin: -2px 0;
   color: var(--unico-claro);
   text-shadow: 0 1px 0 #000, 0 0 2px #000, 0 0 12px rgba(0, 0, 0, .9);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
@@ -534,6 +534,7 @@ body.denso2 .trilha { margin: 6px 8px 0; }
 body.denso3 .trilha, body.denso3 .c-recompensa .escolha, body.denso3 .c-rota li.longe { display: none; }
 body.denso3 .c-chefe li:nth-child(n+3), body.denso3 .c-caminho li:nth-child(n+2) { display: none; }
 body.denso3 .rodape { display: none; }
+body.denso4 .c-rota, body.denso4 .c-tabela, body.denso4 .c-tela.vazia, body.denso4 .c-tela .p-tab li:nth-child(n+4) { display: none; }
 
 /* ---------- rodapé ---------- */
 .rodape {
@@ -664,10 +665,10 @@ body.denso3 .rodape { display: none; }
 .p-hist li { cursor: pointer; border-radius: 2px; }
 .p-hist li:hover { background: rgba(255, 255, 255, .05); }
 .toast.preco { --cor: var(--ouro); padding: 7px 10px 8px; }
-/* recolhido na bolinha: o aviso sai embaixo dela, com a largura normal (antes ficava espremido em 40 px) */
-/* e entra no fluxo da página (solto, ele ficava cortado na altura da bolinha, porque o body corta o que passa dele) */
-/* agora AO LADO da bolinha, na altura dela: embaixo, a janela crescia e o olho subia */
-body.recolhido .toasts { position: absolute; right: auto; width: 300px; }
+/* recolhido na bolinha: o aviso sai AO LADO dela, na altura dela, do lado em que cabe na tela (a conta está no lugar.js) */
+body.recolhido .toasts { left: 80px; right: auto; width: 300px; }
+body.recolhido.aviso-esq .toasts { left: auto; right: 80px; }
+body.recolhido.aviso-esq .toast.preco.compacto { align-self: flex-end; }
 .toast.preco .p-valor { font-size: 22px; }
 .toast.preco .p-nome { font-size: 15px; }
 .toast.preco .p-nome .base { font-size: 12.5px; }
@@ -688,12 +689,17 @@ body.recolhido .toast.preco.compacto {
   animation: toastLado .32s cubic-bezier(.2, .9, .3, 1.2) both, destaque 1.6s ease-out .1s both;
 }
 body.recolhido .toast.preco.compacto::after {
-  content: ""; position: absolute; left: -5px; top: 50%; width: 9px; height: 9px;
+  content: ""; position: absolute; left: -5px; top: clamp(12px, var(--seta, 50%), calc(100% - 12px)); width: 9px; height: 9px;
   transform: translateY(-50%) rotate(45deg);
   clip-path: polygon(0 0, 0 100%, 100% 100%); /* só a metade de fora (sem escurecer o fundo meio transparente) */
   background: rgba(10, 7, 4, .78); border-left: 1px solid rgba(226, 196, 140, .7); border-bottom: 1px solid rgba(226, 196, 140, .7);
 }
+body.recolhido.aviso-esq .toast.preco.compacto::after { left: auto; right: -5px; transform: translateY(-50%) rotate(225deg); }
 body.recolhido .toast.preco.compacto.saindo { animation: toastLadoSai .3s ease-in both; }
+body.recolhido.aviso-esq .toast.preco.compacto:not(.saindo) { animation-name: toastLadoEsq, destaque; }
+body.recolhido.aviso-esq .toast.preco.compacto.saindo { animation-name: toastLadoSaiEsq; }
+@keyframes toastLadoEsq { from { opacity: 0; transform: translateX(10px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes toastLadoSaiEsq { to { opacity: 0; transform: translateX(8px); } }
 @keyframes toastLado { from { opacity: 0; transform: translateX(-10px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes toastLadoSai { to { opacity: 0; transform: translateX(-8px); } }
 @keyframes destaque {
@@ -760,5 +766,5 @@ body:not(.recolhido) .toast.preco.compacto { background: rgba(10, 7, 4, .93); }
 .aj-mais { text-align: center; font-size: 11px; color: #6f685d; margin-top: 1px; }
 .p-sub.tela-ok { color: var(--missao); font-size: 11.5px; margin: 1px 0 3px; }
 body.denso .p-filtros, body.denso .c-tela .expl { display: none; }
-body.denso2 .c-hist { display: none; }
+body.denso2 .c-hist, body.denso2 .c-tela.vazia { display: none; }
 body.denso3 .c-tabela .p-tab li:nth-child(n+6), body.denso3 .p-chips span:nth-child(n+6) { display: none; }

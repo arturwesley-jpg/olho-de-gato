@@ -51,8 +51,22 @@ function casas(lista) {
     if (el.className !== cls) el.className = cls;
     if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
     if (el.getAttribute('style') !== st) el.setAttribute('style', st);
+    caberNaCasa(el, x);
   }
   for (const [k, el] of vivos) if (!ficam.has(k)) { el.remove(); vivos.delete(k); }
+}
+
+// nada cortado: preço comprido encolhe até caber na casa; o do Ctrl+C, que é mais largo, não passa da beira da janela
+function caberNaCasa(el, x) {
+  const sp = el.firstElementChild;
+  sp.style.zoom = '';
+  if (!x.cc) {
+    const cabe = el.clientWidth - 4, tem = sp.scrollWidth;
+    if (tem > cabe && cabe > 0) sp.style.zoom = Math.max(0.6, Math.floor((cabe / tem) * 100) / 100);
+    return;
+  }
+  const m = el.offsetWidth / 2 + 2, l = Math.round(Math.max(m, Math.min(window.innerWidth - m, x.x)));
+  if (l !== Math.round(x.x)) el.style.left = `${l}px`;
 }
 
 // ---------- a caixinha da busca detalhada ----------
@@ -130,16 +144,21 @@ function desenharCaixa() {
   caixinha.hidden = false;
   posicionar();
 }
-// à esquerda da grade (fora da foto que o programa tira dela), na altura da casa do item
+// à esquerda da grade (fora da foto que o programa tira dela), na altura da casa do item; sem espaço ali, à direita.
+// Item com muitos mods numa tela baixa: a caixinha encolhe inteira, nunca sai cortada
 function posicionar() {
   if (!aberta || !grade) return;
   const el = vivos.get(aberta.k);
-  const W = caixinha.offsetWidth, H = caixinha.offsetHeight;
-  const left = Math.max(4, Math.round(grade.x - 14 - W));
+  caixinha.style.zoom = '';
+  const z = Math.max(0.5, Math.min(1, Math.floor(((window.innerHeight - 8) / caixinha.offsetHeight) * 100) / 100));
+  const W = caixinha.offsetWidth * z, H = caixinha.offsetHeight * z, naDir = grade.x + grade.w + 14;
+  const left = grade.x - 14 - W >= 4 || naDir + W > window.innerWidth - 4 ? Math.max(4, Math.round(grade.x - 14 - W)) : Math.round(naDir);
   const alvo = el ? parseFloat(el.style.top) - grade.s / 2 : grade.y + grade.h / 2;
   const top = Math.max(4, Math.min(window.innerHeight - H - 4, Math.round(alvo - H / 2)));
-  caixinha.style.left = `${left}px`;
-  caixinha.style.top = `${top}px`;
+  if (z < 1) caixinha.style.zoom = z;
+  // com zoom, left e top também encolhem: desconta
+  caixinha.style.left = `${Math.round(left / z)}px`;
+  caixinha.style.top = `${Math.round(top / z)}px`;
 }
 async function buscar() {
   const a = aberta;
@@ -226,6 +245,12 @@ window.olho.aoRotulos((d) => {
     const left = direita ? x.r + 8 : x.x - 8;
     // pilha: mostra também o de um; quantidade que o leitor não pegou: "cada" (o preço é de um só)
     const un = x.qtd > 1 && x.unitTxt ? `<span class="un">${esc(x.unitTxt)} cada</span>` : x.cada ? '<span class="un">cada</span>' : '';
-    return `<div class="rot${x.melhor ? ' melhor' : ''}${direita ? ' direita' : ''}" style="left:${left}px;top:${meio}px">${esc(x.txt)}${un}</div>`;
+    return `<div class="rot${x.melhor ? ' melhor' : ''}${direita ? ' direita' : ''}" data-r="${x.r + 8}" style="left:${left}px;top:${meio}px">${esc(x.txt)}${un}</div>`;
   }).join('');
+  // etiqueta comprida que passaria da beira: vai pro outro lado da linha; se nem ali couber, encosta na beira
+  for (const el of caixa.querySelectorAll('.rot')) {
+    const w = el.offsetWidth, L = document.documentElement.clientWidth;
+    if (!el.classList.contains('direita') && parseFloat(el.style.left) - w < 2) { el.classList.add('direita'); el.style.left = `${el.dataset.r}px`; }
+    if (el.classList.contains('direita') && parseFloat(el.style.left) + w > L - 2) el.style.left = `${Math.max(2, L - 2 - w)}px`;
+  }
 });

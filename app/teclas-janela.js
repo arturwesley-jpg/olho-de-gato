@@ -18,6 +18,8 @@ function desenhar() {
     b.className = `tecla${ouvindo === a.id ? ' ouvindo' : ''}`; b.dataset.id = a.id;
     b.textContent = ouvindo === a.id ? 'aperte a nova…' : a.cara || 'escolher';
     linha(a.nome, a.sobre, b);
+    // combinação comprida (Ctrl+Alt+Shift+PageDown): a letra diminui até caber no botão
+    for (let f = 16; f >= 10 && b.scrollWidth > b.clientWidth; f--) b.style.fontSize = `${f - 1.5}px`;
   }
 }
 function ouvir(id) { ouvindo = id; recado(id ? 'Aperte a combinação nova. Esc desiste.' : ''); desenhar(); }

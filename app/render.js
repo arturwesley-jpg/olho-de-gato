@@ -573,7 +573,7 @@ function bolha(p) {
 
 function subApp() {
   const s = $('sub-app');
-  s.textContent = aba === 'precos' ? 'Path of Exile 2 · preços' : 'Path of Exile 2 · campanha';
+  s.textContent = aba === 'precos' ? 'PoE 2 · preços' : 'PoE 2 · campanha';
 }
 
 // as teclas em uso (dá pra trocar no botão do teclado, no alto do painel)
@@ -870,7 +870,7 @@ function cartaoTela(curto) {
       if (it.length > 1 && invAtual.totalTxt) corpo += `<p class="p-sub">total: <b>${esc(invAtual.totalTxt)}</b></p>`;
     } else if (!invAtual.marcas) corpo += '<p class="p-sub">nenhuma moeda ou runa reconhecida: item raro é no Ctrl+C</p>';
   }
-  return cartao('c-tela', '', 'PREÇOS NA TELA', corpo, '', `abra a lista da Expedição, a janela do Ritual ou o inventário e aperte ${esc(tc.precos)} no jogo · o mais valioso fica dourado`);
+  return cartao(`c-tela${corpo ? '' : ' vazia'}`, '', 'PREÇOS NA TELA', corpo, '', `abra a lista da Expedição, a janela do Ritual ou o inventário e aperte ${esc(tc.precos)} no jogo · o mais valioso fica dourado`);
 }
 function cartaoTabela() {
   const chips = categorias.map((c) => `<span class="cat clic${c.id === catAtual ? ' ativa' : ''}" data-cat="${esc(c.id)}">${esc(c.rotulo)}</span>`).join('');
@@ -1022,44 +1022,64 @@ function avisoEntrada(r) {
   return `<b>${esc(a.nome)}</b>${a.resumo ? `<br>${fmt(a.resumo)}` : ''}${linha2}`;
 }
 
-// se o painel não cabe (sem descer sobre o globo de vida), aperta o texto e esconde o menos importante, em 3 degraus
-let espaco = 800;
+// se o painel não cabe (sem descer sobre o globo de vida), aperta o texto e esconde o menos importante, em degraus
+// folga = o espaço em volta do lugar do olho (main.js e lugar.js). suave = cabe sem subir a janela; alto = a tela toda, subindo
+let folga = { esq: 0, dir: 2000, acima: 0, abaixo: 2000, alto: 800, suave: 800 };
+const DEGRAUS = ['denso', 'denso2', 'denso3', 'denso4']; // o 4 (sem tabela, sem rota) só quando nem a tela toda dá
 function ajustarDensidade() {
-  const b = document.body.classList;
-  b.remove('denso', 'denso2', 'denso3');
+  const b = document.body.classList, p = $('painel');
+  b.remove(...DEGRAUS); p.style.zoom = '';
   if (modo.recolhido) return;
-  const cabe = () => $('painel').offsetHeight + 20 <= espaco;
-  if (cabe()) return;
-  b.add('denso');
-  if (cabe()) return;
-  b.add('denso2');
-  if (cabe()) return;
-  b.add('denso3');
+  const cabe = (limite) => $('raiz').offsetHeight + 2 <= limite;
+  const tentar = (limite, ate = DEGRAUS.length) => {
+    b.remove(...DEGRAUS);
+    if (cabe(limite)) return true;
+    for (const d of DEGRAUS.slice(0, ate)) { b.add(d); if (cabe(limite)) return true; }
+    return false;
+  };
+  // nos Preços o que interessa é ver tudo: usa logo a altura toda. Nos Atos, primeiro tenta ficar onde a pessoa pôs
+  if (aba !== 'precos' && folga.suave < folga.alto && tentar(folga.suave, 3)) return;
+  if (tentar(folga.alto)) return;
+  // nem apertado coube (tela pequena, painel grande): encolhe o painel inteiro. Cortar, nunca
+  for (let z = 0.95; z > 0.44; z -= 0.05) { p.style.zoom = z.toFixed(2); if (cabe(folga.alto)) return; }
 }
 
 // os avisos flutuam por cima do painel, logo abaixo do nome da área, sem esticar a janela
 function medir() {
   requestAnimationFrame(() => {
     ajustarDensidade();
-    const raiz = $('raiz'), ts = $('toasts');
+    const raiz = $('raiz'), ts = $('toasts'), corpo = document.body.classList;
     const temAviso = !!ts.querySelector('.toast:not(.guardado)');
+    let alt, pos, vista;
     if (modo.recolhido) {
-      // recolhido: o aviso aparece AO LADO do olho, na altura dele (o olho não sai do lugar), e o olho olha pra ele
-      const b = $('bolha').getBoundingClientRect(), r0 = raiz.getBoundingClientRect();
-      ts.style.left = `${Math.round(b.right - r0.left + 12)}px`;
-      ts.style.top = `${Math.round(Math.max(0, b.top - r0.top + b.height / 2 - ts.offsetHeight / 2))}px`;
-      $('bolha').style.setProperty('--olhar', temAviso ? '7px' : '0px');
+      // recolhido: o aviso aparece AO LADO do olho, na altura dele (o olho não sai do lugar), e o olho olha pra ele.
+      // Perto da borda direita ele abre pra esquerda; perto do pé da tela, sobe
+      const l = window.lugar.recolhido(folga, temAviso ? { h: ts.offsetHeight } : null, document.body.offsetWidth);
+      corpo.toggle('aviso-esq', l.lado === 'esq');
+      raiz.style.left = `${l.dx}px`; raiz.style.top = `${l.dy}px`;
+      ts.style.top = `${l.avisoTopo - l.dy}px`;
+      // a pontinha de cada aviso aponta pro meio do olho, mesmo quando ele escorregou pra caber na tela
+      for (const x of ts.querySelectorAll('.toast')) x.style.setProperty('--seta', `${Math.round(window.lugar.OLHO / 2 - (l.avisoTopo - l.dy) - x.offsetTop)}px`);
+      $('bolha').style.setProperty('--olhar', !temAviso ? '0px' : l.lado === 'esq' ? '-7px' : '7px');
+      alt = l.alt; pos = { dx: l.dx, dy: l.dy, aberto: false };
+      vista = { x: l.dx, y: l.dy, r: l.dx + raiz.offsetWidth, b: l.dy + raiz.offsetHeight };
+      if (temAviso) {
+        const a = { x: l.dx + ts.offsetLeft, y: l.avisoTopo };
+        vista = { x: Math.min(vista.x, a.x), y: Math.min(vista.y, a.y), r: Math.max(vista.r, a.x + ts.offsetWidth), b: Math.max(vista.b, a.y + ts.offsetHeight) };
+      }
     } else {
+      corpo.remove('aviso-esq');
+      raiz.style.left = ''; raiz.style.top = '';
       const topo = $('cabeca-area').getBoundingClientRect().bottom - raiz.getBoundingClientRect().top + 4;
       ts.style.top = `${Math.round(topo)}px`;
-      ts.style.left = '';
       $('bolha').style.setProperty('--olhar', '0px');
+      alt = Math.max(raiz.offsetHeight, temAviso ? ts.offsetTop + ts.offsetHeight + 6 : 0) + 2;
+      pos = { dx: 0, dy: 0, aberto: true };
+      vista = { x: 0, y: 0, r: Math.max(raiz.offsetWidth, temAviso ? ts.offsetLeft + ts.offsetWidth : 0), b: alt };
     }
-    const alt = Math.max(raiz.offsetHeight, temAviso ? ts.offsetTop + ts.offsetHeight + 6 : 0);
-    if (window.olho) window.olho.altura(alt + 2);
+    if (window.olho) window.olho.altura(alt, pos);
     // a parte da janela que aparece de verdade (recolhido = só a bolinha): o "ler a tela" só tapa isso
-    const larg = Math.max(raiz.offsetWidth, temAviso ? ts.offsetLeft + ts.offsetWidth : 0);
-    if (window.olho && window.olho.caixa) window.olho.caixa(Math.ceil(larg) + 4, alt + 2);
+    if (window.olho && window.olho.caixa) window.olho.caixa(Math.ceil(vista.r - vista.x) + 4, Math.ceil(vista.b - vista.y), vista.x, vista.y);
   });
 }
 new ResizeObserver(medir).observe($('raiz'));
@@ -1181,7 +1201,7 @@ function navegar(d) {
 
 window.olho.aoEstado(aplicar);
 window.olho.aoModo((m) => {
-  if (m.espaco) espaco = m.espaco;
+  if (m.folga) folga = m.folga;
   modo = { ...modo, mover: m.mover, compacto: m.compacto, recolhido: !!m.recolhido };
   const trocou = m.aba && m.aba !== aba;
   if (m.aba) aba = m.aba;
@@ -1213,7 +1233,7 @@ window.olho.aoTelaAviso((msg) => { if (!(aba === 'precos' && !modo.recolhido)) t
 window.olho.inicio().then(async (s) => {
   ehPrint = !!s.print;
   tc = { ...tc, ...s.teclas };
-  if (s.espaco) espaco = s.espaco;
+  if (s.folga) folga = s.folga;
   aba = s.aba || 'atos';
   categorias = s.categorias || [];
   precosLigado = s.precos !== false;

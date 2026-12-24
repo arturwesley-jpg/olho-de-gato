@@ -1,6 +1,6 @@
 // Quando os preços saem da tela. O programa não olha a tela sozinho (regra da GGG), então não sabe quando a janela do
 // jogo fechou. Quem conta é o mouse, que não é leitura da tela. Quem está lendo quase não mexe nele; quem voltou a jogar
-// mexe rápido, muitas vezes por cima de onde a janela estava (no WASD, metade do tempo). Então o preço sai quando:
+// mexe rápido, muitas vezes por cima de onde a janela estava (no WASD, sem ter fechado nada). Então o preço sai quando:
 //  - o mouse sai de cima da janela ("saiu", em ms);
 //  - o mouse anda rápido no último segundo, fora dela ("andaFora") ou até em cima dela ("andaDentro"), em pixels de 1080p.
 //    No inventário não vale em cima: passar o mouse de item em item é normal;
