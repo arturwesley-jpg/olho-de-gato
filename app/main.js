@@ -126,6 +126,18 @@ function iniciar() {
     const x = b.x + Math.floor(c.x), y = b.y + Math.floor(c.y);
     return { x, y, width: Math.max(1, Math.min(b.x + b.width - x, Math.ceil(c.w))), height: Math.max(1, Math.min(b.y + b.height - y, Math.ceil(c.h))) };
   }
+  // Linux/X11: a janela inteira fica interativa, mas só a parte visível (olho, painel, aviso) deve pegar clique.
+  // setShape recorta a janela (e a área de entrada do X11) nesse retângulo; o resto continua passando pro jogo.
+  function formaVisivel() {
+    if (process.platform !== 'linux' || !win || win.isDestroyed() || MODO_PRINT) return;
+    try {
+      if (mover || !caixaVisivel) { win.setShape([]); return; }
+      const b = win.getBounds(), c = caixaVisivel, folga = 8;
+      const x = Math.max(0, Math.floor(c.x) - folga), y = Math.max(0, Math.floor(c.y) - folga);
+      const width = Math.min(b.width - x, Math.ceil(c.w) + 2 * folga), height = Math.min(b.height - y, Math.ceil(c.h) + 2 * folga);
+      if (width > 0 && height > 0) win.setShape([{ x, y, width, height }]);
+    } catch {}
+  }
   // tamanho do painel (menu): 1 = normal
   const tamanho = () => (MODO_PRINT ? 1 : Math.max(0.7, Math.min(2, +cfg.tamanho || 1)));
 
@@ -1000,17 +1012,16 @@ function iniciar() {
     if (!win) return;
     if (mover) {
       lugarAntes = win.getPosition();
-      win.setIgnoreMouseEvents(false);
-      win.setFocusable(true);
+      if (process.platform !== 'linux') { win.setIgnoreMouseEvents(false); win.setFocusable(true); }
     } else {
-      win.setIgnoreMouseEvents(true, { forward: true });
-      win.setFocusable(false);
+      if (process.platform !== 'linux') { win.setIgnoreMouseEvents(true, { forward: true }); win.setFocusable(false); }
       guardarLugar(lugarAntes);
     }
     mandarModo();
     atualizarAtalhos();
     if (!mover) mostrarAte = Date.now() + 8000;
     aplicarVisibilidade();
+    formaVisivel();
     montarMenu();
   }
 
@@ -1398,28 +1409,11 @@ function iniciar() {
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
-    if (!MODO_PRINT) win.setIgnoreMouseEvents(true, { forward: true });
+    // Linux/X11: alternar ignoreMouseEvents a cada hover derruba cliques; janela fica interativa e o recorte
+    // (formaVisivel) deixa só o conteúdo visível pegar clique.
+    if (MODO_PRINT) {} else if (process.platform === 'linux') win.setIgnoreMouseEvents(false);
+    else win.setIgnoreMouseEvents(true, { forward: true });
     win.loadFile(path.join(__dirname, 'index.html'), AMB.OLHO_DEBUG ? { search: 'debug=1' } : {});
-
-    // Linux/XWayland: forward:true não repassa mouse ao HTML; envia posição do cursor para o render decidir interatividade.
-    if (process.platform === 'linux' && !MODO_PRINT) {
-      let ultimoPoll = '';
-      setInterval(() => {
-        if (!win || win.isDestroyed() || !win.isVisible()) return;
-        try {
-          const b = win.getBounds(), c = screen.getCursorScreenPoint();
-          const z = win.webContents.getZoomFactor() || 1;
-          const msg = `${c.x},${c.y} b=${b.x},${b.y},${b.width}x${b.height} z=${z}`;
-          if (msg !== ultimoPoll) { ultimoPoll = msg; if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `poll ${msg}\n`); } catch {} }
-          if (typeof mover !== 'undefined' && mover) return;
-          if (c.x < b.x || c.y < b.y || c.x >= b.x + b.width || c.y >= b.y + b.height) {
-            win.webContents.send('mousepos', -1, -1);
-            return;
-          }
-          win.webContents.send('mousepos', (c.x - b.x) / z, (c.y - b.y) / z);
-        } catch (e) { if (AMB.OLHO_DEBUG) try { fs.appendFileSync(AMB.OLHO_DEBUG, `poll erro ${e.message}\n`); } catch {} }
-      }, 60);
-    }
 
     // a janela cresce com o conteúdo; se passar do fim da tela, sobe (sem mudar a âncora)
     ipcMain.on('altura', (_e, h, p) => {
@@ -1452,7 +1446,7 @@ function iniciar() {
     ipcMain.handle('teclas', listaTeclas);
     ipcMain.handle('trocar-tecla', (_e, id, nova) => trocarTecla(String(id || ''), String(nova || '')));
     ipcMain.on('fechar-teclas', () => { if (tecWin && !tecWin.isDestroyed()) tecWin.close(); });
-    ipcMain.on('caixa', (_e, c) => { if (c && isFinite(c.w) && isFinite(c.h)) caixaVisivel = { x: (+c.x || 0) * tamanho(), y: (+c.y || 0) * tamanho(), w: Math.max(20, +c.w * tamanho()), h: Math.max(20, +c.h * tamanho()) }; });
+    ipcMain.on('caixa', (_e, c) => { if (c && isFinite(c.w) && isFinite(c.h)) { caixaVisivel = { x: (+c.x || 0) * tamanho(), y: (+c.y || 0) * tamanho(), w: Math.max(20, +c.w * tamanho()), h: Math.max(20, +c.h * tamanho()) }; formaVisivel(); } });
     // "Buscar de novo" com o filtro que você ajustou no painel (ligar/desligar mods, mínimo de cada um)
     ipcMain.handle('rebuscar', async (_e, ref, ajustes) => {
       const lista = (Array.isArray(ajustes) ? ajustes : []).slice(0, 40).map((a) => ({ ativo: !!(a && a.ativo), min: a && typeof a.min === 'number' && isFinite(a.min) ? a.min : null }));
@@ -1472,12 +1466,14 @@ function iniciar() {
     // botões do painel: o mouse só "pega" no overlay em cima de um botão ou tarefa; no resto passa pro jogo
     ipcMain.on('interativo', (_e, v) => {
       if (!win || win.isDestroyed() || mover || MODO_PRINT) return;
+      if (process.platform === 'linux') return;
       if (v) { try { win.setFocusable(true); } catch {} win.setIgnoreMouseEvents(false); }
       else { win.setIgnoreMouseEvents(true, { forward: true }); try { win.setFocusable(false); } catch {} }
     });
     // janela dos preços do inventário: o mouse em cima do botão da busca detalhada ou da caixinha dela
     ipcMain.on('inv-interativo', (_e, v) => {
       if (!invWin || invWin.isDestroyed() || MODO_PRINT) return;
+      if (process.platform === 'linux') return;
       if (v) invWin.setIgnoreMouseEvents(false); else invWin.setIgnoreMouseEvents(true, { forward: true });
     });
     ipcMain.on('inv-caixa', (_e, v) => { caixaDesde = v ? Date.now() : 0; });
