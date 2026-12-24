@@ -13,6 +13,17 @@
   <a href="https://github.com/lbfpalmieri/olho-de-gato/releases/latest/download/Olho-de-Gato-Portatil.exe"><img src="imagens/baixar-portatil.png" alt="Baixar a versão portátil" width="380"></a>
 </p>
 
+## ⚠️ Aviso: o que aconteceu com a versão 1.0
+
+O Olho de Gato nasceu de boa fé, pra facilitar o jogo de quem quisesse usar, de graça. Só que, quando eu publiquei a versão 1.0, eu não tinha feito uma pesquisa minuciosa sobre o que a GGG autoriza ou não em programas que ficam por cima do jogo (os overlays). A 1.0 lia a tela sozinha, várias vezes seguidas, e a regra permite uma leitura por tecla apertada.
+
+A comunidade avisou nos comentários do vídeo, eu fui ler a [política oficial da GGG](https://www.pathofexile.com/developer/docs) e pesquisar o assunto a fundo, e refiz essa parte. **Desde a versão 1.1.0, ele segue essa regra: só lê quando você aperta a tecla, uma vez por aperto.**
+
+- **Ainda usa a 1.0? Pare de usar e [baixe a versão nova](https://github.com/lbfpalmieri/olho-de-gato/releases/latest).** As suas configurações continuam.
+- A GGG não aprova nenhum programa de terceiros, então ninguém pode prometer risco zero. Usar é uma decisão sua. Os detalhes estão em [E a regra da GGG?](https://github.com/lbfpalmieri/olho-de-gato#e-a-regra-da-ggg)
+
+Obrigado a todo mundo que avisou. 👊🏻
+
 ## Como instalar
 
 1. Clique em **Baixar o instalador**, aqui em cima.
