@@ -12,6 +12,7 @@ const precoMod = require('./preco.js');
 const invMod = require('./inventario.js');
 const teclas = require('./teclas.js');
 const atualizador = require('./atualizador.js');
+const vidasMod = require('./vidas.js');
 const os = require('os');
 
 const RAIZ = path.join(__dirname, '..');
@@ -521,16 +522,14 @@ function iniciar() {
   }
 
   // ---------- preços que ficam na tela por um tempo ----------
-  // O programa não olha a tela sozinho, então não sabe quando a lista ou o inventário fechou. O preço sai: depois de um
-  // tempo; ou quando o mouse sai de cima daquela área por 2 s; ou quando o jogo sai da frente. (A posição do mouse não é
-  // leitura da tela.) Com a busca detalhada aberta, ou o preço ainda vindo do trade, ele espera.
-  const LISTA_TEMPO = 15000, INV_TEMPO = 25000, FORA_MS = 2000;
-  const vidas = new Map(); // nome → { area, esconder, ate, entrou, fora, espera() }
+  // O programa não olha a tela sozinho, então não sabe quando a lista ou o inventário fechou: quem diz a hora de o preço
+  // sair é a posição do mouse (vidas.js) ou o jogo saindo da frente.
+  const vidas = new Map(); // nome → { area, tempos, esconder, espera()... }
   let relogioVidas = null;
-  function darVida(nome, area, ms, esconder, espera) {
-    const v = vidas.get(nome);
-    vidas.set(nome, { area, esconder, espera, ate: Date.now() + ms, entrou: !!(v && v.entrou), fora: 0 });
-    if (!relogioVidas) relogioVidas = setInterval(verVidas, 250);
+  function darVida(nome, area, tempos, esconder, espera) {
+    const v = vidasMod.nova({ area, tempos: vidasMod.TEMPOS[tempos], mouse: mousePx(), agora: Date.now(), passo: 120 * escalaDe(jogoPx()), antes: vidas.get(nome) });
+    vidas.set(nome, { ...v, esconder, espera });
+    if (!relogioVidas) relogioVidas = setInterval(verVidas, 150);
   }
   function tirarVida(nome) {
     vidas.delete(nome);
@@ -538,13 +537,7 @@ function iniciar() {
   }
   function verVidas() {
     const p = mousePx(), t = Date.now();
-    for (const [nome, v] of [...vidas]) {
-      if (v.espera && v.espera(t)) { v.ate = Math.max(v.ate, t + 8000); v.fora = 0; continue; }
-      const a = v.area;
-      if (p.x >= a.x && p.x < a.x + a.width && p.y >= a.y && p.y < a.y + a.height) { v.entrou = true; v.fora = 0; }
-      else if (v.entrou && !v.fora) v.fora = t;
-      if (t > v.ate || (v.fora && t - v.fora > FORA_MS)) { tirarVida(nome); v.esconder(); }
-    }
+    for (const [nome, v] of [...vidas]) if (vidasMod.acabou(v, p, t, !!(v.espera && v.espera(t)))) { tirarVida(nome); v.esconder(); }
   }
 
   // ---------- o recado da atualização ----------
@@ -625,9 +618,10 @@ function iniciar() {
       if (!w.isVisible()) { w.showInactive(); w.setAlwaysOnTop(true, 'screen-saver'); }
     };
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
-    const x0 = Math.min(...itens.map((x) => x.pos.x)) - 120 * e, x1 = Math.max(...itens.map((x) => x.pos.r)) + 260 * e;
+    // a janela da Expedição vai da beirada esquerda do jogo até a barra de rolagem, logo depois do texto
+    const x0 = 0, x1 = Math.max(...itens.map((x) => x.pos.r)) + 60 * e;
     const y0 = Math.min(...itens.map((x) => x.pos.y)) - 60 * e, y1 = Math.max(...itens.map((x) => x.pos.b)) + 60 * e;
-    darVida('lista', { x: J.x + x0, y: J.y + y0, width: x1 - x0, height: y1 - y0 }, LISTA_TEMPO, () => { esconderRotulos(); enviarTela({ fim: true }); });
+    darVida('lista', { x: J.x + x0, y: J.y + y0, width: x1 - x0, height: y1 - y0 }, 'lista', () => { esconderRotulos(); enviarTela({ fim: true }); });
   }
   function esconderRotulos() {
     tirarVida('lista');
@@ -810,7 +804,7 @@ function iniciar() {
     };
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
     const folga = g.s * 0.6;
-    darVida('lista', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, INV_TEMPO, () => { esconderRotulos(); enviarTela({ fim: true }); });
+    darVida('lista', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, 'ritual', () => { esconderRotulos(); enviarTela({ fim: true }); });
   }
   // põe na tela o que a leitura achou. O preço do Ctrl+C fica, a não ser que a casa tenha ficado vazia ou com outro item
   function porInv(inv) {
@@ -931,7 +925,7 @@ function iniciar() {
     };
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', mandar); else mandar();
     const folga = g.s * 0.6;
-    darVida('inv', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, INV_TEMPO, pararInv,
+    darVida('inv', { x: g.x - folga, y: g.y - folga, width: g.s * g.colunas + 2 * folga, height: g.s * g.linhas + 2 * folga }, 'inv', pararInv,
       (t) => (caixaDesde && t - caixaDesde < 180000) || (invSeg && [...invSeg.marcas.values()].some((x) => x.pendente && t - x.em < 60000)));
   }
   function esconderInv() {
