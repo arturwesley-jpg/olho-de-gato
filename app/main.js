@@ -95,15 +95,30 @@ function iniciar() {
   let areaJogo = null;
   function jogoPx() {
     if (areaJogo) return areaJogo;
-    return screen.dipToScreenRect(null, screen.getPrimaryDisplay().bounds);
+    return dipParaPx(screen.getPrimaryDisplay().bounds);
   }
   // as medidas do jogo foram tiradas em 1080p e crescem com a altura da tela
   const escalaDe = (J) => J.height / 1080;
   const mousePx = () => screen.dipToScreenPoint(screen.getCursorScreenPoint());
   // a janela que cobre o pedaço r da tela: a posição dela (Electron), o zoom (1 px da página = 1 px de uma tela de
   // 1080p, em qualquer monitor) e as funções que levam um ponto da tela pra dentro da página
+  // Linux: screen.dipToScreenRect e screen.screenToDipRect só existem no Windows; o resto converte pela escala do monitor
+  function dipParaPx(r, w) {
+    if (screen.dipToScreenRect) return screen.dipToScreenRect(w || null, r);
+    const s = screen.getDisplayMatching(r).scaleFactor || 1;
+    return { x: Math.round(r.x * s), y: Math.round(r.y * s), width: Math.round(r.width * s), height: Math.round(r.height * s) };
+  }
+  function pxParaDip(r, w) {
+    if (screen.screenToDipRect) return screen.screenToDipRect(w || null, r);
+    const d = screen.getAllDisplays().find((dd) => {
+      const s = dd.scaleFactor || 1;
+      return r.x >= dd.bounds.x * s && r.x < (dd.bounds.x + dd.bounds.width) * s && r.y >= dd.bounds.y * s && r.y < (dd.bounds.y + dd.bounds.height) * s;
+    }) || screen.getPrimaryDisplay();
+    const s = d.scaleFactor || 1;
+    return { x: Math.round(r.x / s), y: Math.round(r.y / s), width: Math.round(r.width / s), height: Math.round(r.height / s) };
+  }
   function encaixar(r, escala) {
-    const area = screen.screenToDipRect(null, { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) });
+    const area = pxParaDip({ x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) });
     const o = screen.dipToScreenPoint({ x: area.x, y: area.y });
     const sf = screen.getDisplayMatching(area).scaleFactor || 1;
     return { area, zoom: escala / sf, px: (x) => (x - o.x) / escala, py: (y) => (y - o.y) / escala };
@@ -117,7 +132,7 @@ function iniciar() {
   // soVisivel = só o que aparece (recolhido, a janela é maior que a bolinha)
   function tapar(soVisivel) {
     if (!win || win.isDestroyed() || !win.isVisible()) return null;
-    return screen.dipToScreenRect(win, soVisivel ? aVista() : win.getBounds());
+    return dipParaPx(soVisivel ? aVista() : win.getBounds(), win);
   }
   // o pedaço da janela que aparece de verdade (recolhido, ela é maior que a bolinha e o resto é transparente)
   function aVista() {
@@ -156,6 +171,13 @@ function iniciar() {
   let logDoJogo = null; // pelo caminho do programa do jogo (app\clip.ps1): acha em qualquer pasta
   function candidatos() {
     const c = [];
+    if (process.platform !== 'win32') {
+      const h = os.homedir();
+      for (const lib of ['.local/share/Steam', '.steam/steam']) {
+        c.push(path.join(h, lib, 'steamapps/common/Path of Exile 2/logs/Client.txt'));
+        c.push(path.join(h, lib, 'steamapps/compatdata/2694490/pfx/drive_c/users/steamuser/Documents/My Games/Path of Exile 2/logs/Client.txt'));
+      }
+    }
     const steam = ['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam'];
     for (const r of steam) {
       c.push(path.join(r, 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'));
@@ -274,7 +296,10 @@ function iniciar() {
 
   // ---------- jogo aberto? ----------
   function checarJogo() {
-    execFile(path.join(SYS32, 'tasklist.exe'), ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (e, out) => {
+    const lista = process.platform === 'win32'
+      ? (cb) => execFile(path.join(SYS32, 'tasklist.exe'), ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, cb)
+      : (cb) => execFile('pgrep', ['-af', 'PathOfExile.*\\.exe'], { maxBuffer: 4 * 1024 * 1024 }, cb); // Linux: tasklist não existe
+    lista((e, out) => {
       const on = /PathOfExile/i.test(out || '');
       if (on !== jogoAberto) {
         jogoAberto = on; estado.jogo = on; enviar('jogo');
@@ -317,7 +342,9 @@ function iniciar() {
   // Ctrl+Shift+E (preços) e Ctrl+Shift+Q (missões). teste\regra-teste.js confere isso no código e no leitor.
   // filaOcr: quem espera cada resposta, na ordem dos pedidos (o leitor responde uma linha por pedido, na mesma ordem)
   let ocr = null, ocrPronto = false, filaOcr = [], semLeitor = false;
-  const SEM_LEITOR = 'O Windows deste PC está sem o leitor de texto. Em Configurações › Hora e idioma › Idioma e região, adicione o idioma English (United States).';
+  const SEM_LEITOR = process.platform === 'win32'
+    ? 'O Windows deste PC está sem o leitor de texto. Em Configurações › Hora e idioma › Idioma e região, adicione o idioma English (United States).'
+    : 'Este PC está sem o leitor de texto (tesseract com o idioma inglês). Instale o tesseract para ler a tela.';
   let avisouLeitor = false;
   function avisar(msg, ms) { if (win && !win.isDestroyed()) win.webContents.send('aviso', msg, ms); }
   // abre a busca no navegador (o site de trade oficial), pra você ajustar o filtro e comprar. Sempre avisa na tela:
@@ -332,10 +359,12 @@ function iniciar() {
   }
   const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
   function ocrIniciar() {
-    if (ocr || MODO_PRINT || process.platform !== 'win32') return;
+    if (ocr || MODO_PRINT) return;
     let o;
     try {
-      o = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ocr.ps1')], { windowsHide: true });
+      o = process.platform === 'linux'
+        ? spawn('python3', [path.join(__dirname, 'ocr-linux.py')], { stdio: ['pipe', 'pipe', 'ignore'] })
+        : spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ocr.ps1')], { windowsHide: true });
     } catch { return; }
     ocr = o; ocrPronto = false; filaOcr = [];
     let buf = '';
@@ -349,7 +378,7 @@ function iniciar() {
         let j; try { j = JSON.parse(l); } catch { continue; }
         if (j.pronto) {
           ocrPronto = true;
-          semLeitor = !j.idioma; // Windows sem nenhum leitor de texto instalado (raro): o resto do programa segue
+          semLeitor = !j.idioma; // PC sem o leitor de texto: o resto do programa segue
           if (semLeitor && !avisouLeitor) { avisouLeitor = true; avisar(SEM_LEITOR); }
           continue;
         }
@@ -357,7 +386,7 @@ function iniciar() {
         if (f) f(j, j.ok ? [].concat(j.linhas || []).filter((x) => x && x.t) : []);
       }
     });
-    o.stderr.on('data', () => {});
+    if (o.stderr) o.stderr.on('data', () => {});
     o.stdin.on('error', () => {});
     o.on('error', () => {});
     o.on('exit', () => { if (ocr === o) { ocr = null; ocrPronto = false; soltarFila(); } });
@@ -387,7 +416,7 @@ function iniciar() {
     ocrIniciar();
     const ini = Date.now();
     while (ocr && !ocrPronto && Date.now() - ini < 9000) await dormir(100);
-    if (!ocr || !ocrPronto) return { erro: 'o leitor de tela do Windows não abriu: aperte de novo' };
+    if (!ocr || !ocrPronto) return { erro: 'o leitor de tela não abriu: aperte de novo' };
     if (novRelogio) fecharNovidade(); // o recado da atualização não pode sair na foto
     // os avisos do olho saem da frente antes da foto (um deles tapava as primeiras linhas da lista)
     const avisosFora = (sim) => { if (win && !win.isDestroyed()) win.webContents.send('foto', sim); };
@@ -478,8 +507,19 @@ function iniciar() {
   // Regra da GGG: uma leitura por tecla. Só conta cópia feita PELO jogo, com ele na frente, e cada Ctrl+C é lido UMA vez.
   let clipProc = null, clipQuedas = [], saindo = false;
   let avisouIdioma = 0;
+  function vigiarClipboardVelho() {
+    if (clipVelho || saindo) return;
+    const t = setInterval(async () => {
+      if (saindo) { clearInterval(t); return; }
+      const txt = await lerClipboard();
+      if (typeof txt === 'string' && txt && txt !== ultimoTxt) { ultimoTxt = txt; aoCopiar(jogoAberto === true, mousePx()); }
+    }, 300);
+    clipVelho = t;
+  }
+  let clipVelho = null, ultimoTxt = '';
   function vigiarClipboard() {
-    if (clipProc || saindo) return;
+    if (clipProc || clipVelho || saindo) return;
+    if (process.platform !== 'win32') { vigiarClipboardVelho(); return; } // Linux: clip.ps1 é do Windows; o leitor do Electron funciona
     const p = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'clip.ps1'), '-Pai', String(process.pid)], { windowsHide: true });
     clipProc = p;
     let buf = '';
@@ -1718,6 +1758,7 @@ function iniciar() {
   app.on('will-quit', () => {
     saindo = true;
     if (clipProc) try { clipProc.kill(); } catch {}
+    if (clipVelho) clearInterval(clipVelho);
     globalShortcut.unregisterAll(); ocrParar();
     if (trab) try { trab.terminate(); } catch {}
     for (const a of [tmpFoto, tmpNum]) try { fs.unlinkSync(a); } catch {} // fotos temporárias do inventário
